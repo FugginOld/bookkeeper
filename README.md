@@ -97,7 +97,8 @@ import is safe. Scanning a book you own warns you and offers "Add another copy".
 
 **Search matches titles and authors.** Every word you type has to be in a book's title (in any
 edition or language) or an author's name. Put quotes around a phrase to send it exactly as typed.
-Summaries and study guides are hidden unless your search asks for one.
+Summaries and study guides, exam-prep ones included, are hidden unless your search says
+summary, guide, workbook, quiz or trivia.
 
 **Search adds print editions.** Audiobook and e-book editions are skipped, going by Open Library's
 format labels; an edition with no label counts as print, so one can occasionally slip through.

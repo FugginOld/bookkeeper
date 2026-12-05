@@ -1,4 +1,5 @@
 import asyncio
+import unicodedata
 
 import httpx
 
@@ -118,3 +119,14 @@ def test_search_hides_summaries_and_study_guides():
     assert sent == [search_query("mary")]
     # asking for one shows them
     assert len(asyncio.run(client.search("mary study guide"))["results"]) == len(titles)
+
+
+def test_search_query_keeps_words_whole_in_every_script():
+    for word in ("हिन्दी", "หนังสือ", "বাংলা", "தமிழ்"):
+        assert f"title:({word})" in search_query(word) and "AND" not in search_query(word), word
+    decomposed = unicodedata.normalize("NFD", "años")
+    assert "title:(años)" in search_query(decomposed) and "AND" not in search_query(decomposed)
+
+
+def test_search_query_accepts_phone_quotes():
+    assert search_query("“project hail mary”") == '"project hail mary"'

@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+import unicodedata
 
 import httpx
 
@@ -151,11 +152,19 @@ def pick_edition(entries: list[dict], wanted: str | None = None) -> str | None:
     return min(physical, key=rank)[1][0] if physical else None
 
 
+def _words(text: str) -> list[str]:
+    """Letters, digits and apostrophes, plus the vowel marks and joiners many scripts put inside a word."""
+    text = unicodedata.normalize("NFC", text.lower())
+    kept = "".join(c if c.isalnum() or c in "'’\u200c\u200d" or unicodedata.category(c)[0] == "M" else " " for c in text)
+    return [w for w in (part.strip("'’") for part in kept.split()) if w]
+
+
 def search_query(q: str) -> str:
     """Every word must be in a title (any edition's) or an author name. ISBNs and quoted searches go as typed."""
+    q = q.replace("“", '"').replace("”", '"')  # phones type curly quotes
     if '"' in q or re.fullmatch(r"\d{9}[\dXx]|\d{13}", re.sub(r"[\s-]", "", q)):
         return q
-    words = [w for w in re.findall(r"\w+(?:['’]\w+)*", q.lower()) if w not in STOP_WORDS]
+    words = [w for w in _words(q) if w not in STOP_WORDS]
     if not words:
         return q
     return " AND ".join("(" + " OR ".join(f"{f}:({w})" for f in MATCH_FIELDS) + ")" for w in words)

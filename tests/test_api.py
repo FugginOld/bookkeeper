@@ -301,3 +301,12 @@ def test_icons_are_served_without_a_session(client):
         assert int.from_bytes(r.content[16:20], "big") == int.from_bytes(r.content[20:24], "big") == size
         if size == 180:
             assert r.content[25] == 2
+
+
+def test_front_end_files_are_rechecked_after_an_upgrade(client):
+    for path in ("/", "/app.js", "/styles.css", "/icon.svg"):
+        assert client.get(path).headers["cache-control"] == "no-cache", path
+    etag = client.get("/app.js").headers["etag"]
+    again = client.get("/app.js", headers={"If-None-Match": etag})
+    assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
+    assert client.get("/api/books").headers["cache-control"] == "no-store"

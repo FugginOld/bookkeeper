@@ -25,4 +25,6 @@ Unraid icon address: **served by the app itself (chosen)**, so it does not depen
 
 **Check:** a test that every manifest and page icon is served with an image content type; a look at the tab, sign-in screen, phone home screen and Docker tab.
 
+**Added after install:** the logo also sits in the header of every page (Library, Scan, Import, book, bookmark card screen), not on the printed card. Non-API responses are sent `Cache-Control: no-cache`, because a browser kept an old `app.js` after the upgrade.
+
 **Note:** a home screen shortcut that already exists keeps the old icon until removed and added again.

@@ -21,6 +21,8 @@ const ICONS = {
 };
 const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 
+const logo = (size = 36) => `<img class="logo" src="/icon.svg" width="${size}" height="${size}" alt="">`;
+
 const STATUS = { to_read: 'To read', reading: 'Reading', finished: 'Finished' };
 const COVER_COLORS = ['#2F4858', '#9A5B2E', '#3D5A40', '#5B4B73', '#8A3B3B', '#24505F', '#6B5B2E', '#B8492E', '#4A5A6A'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -65,7 +67,7 @@ function signIn(message) {
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; } // stops the camera
   renderSeq++;
   app.innerHTML = `
-    <header class="top"><div class="row"><img src="/icon.svg" width="64" height="64" alt=""><div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></div></header>
+    <header class="top"><div class="row">${logo(64)}<div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></div></header>
     <div class="content"><form class="card" id="signin">
       <label class="field">Name<input class="input" name="name" maxlength="64" autocomplete="username" autocapitalize="off" autocorrect="off" required></label>
       <label class="field">Password<input class="input" name="password" type="password" maxlength="1024" autocomplete="current-password" required></label>
@@ -150,7 +152,7 @@ async function viewLibrary() {
   app.innerHTML = `
     <header class="top">
       <div class="row between">
-        <div><h1 class="title">My Library</h1><p class="sub" id="stats">&nbsp;</p></div>
+        <div class="row">${logo()}<div><h1 class="title">My Library</h1><p class="sub" id="stats">&nbsp;</p></div></div>
         <a class="icon-btn" href="#/scan" aria-label="Scan a book barcode">${icon('scan')}</a>
       </div>
       <label class="search">${icon('search', 'sm')}<span class="sr">Search your library</span>
@@ -251,7 +253,7 @@ async function viewScan() {
   app.innerHTML = `
     <div class="scan-top">
       <a href="#/" aria-label="Back to library">${icon('back')}</a>
-      <h1 style="font:600 18px var(--display)">Scan barcode</h1>
+      <div class="row" style="gap:8px">${logo(28)}<h1 style="font:600 18px var(--display)">Scan barcode</h1></div>
       <button type="button" id="torch" aria-label="Toggle flashlight" hidden>${icon('flash')}</button><span id="torchSpacer" style="width:44px"></span>
     </div>
     <div class="cam"><video id="video" playsinline muted></video>
@@ -462,7 +464,7 @@ async function viewBook(id) {
     app.innerHTML = `
       <div class="row between" style="background:var(--surface);padding:8px">
         <a href="#/" class="btn ghost" aria-label="Back to library">${icon('back')}</a>
-        <span style="font-weight:600">Book</span>
+        <span class="row" style="gap:8px;font-weight:600">${logo(28)}Book</span>
         <button type="button" class="btn ghost danger" id="del" aria-label="Remove from library">${icon('trash')}</button>
       </div>
       <div class="row" style="align-items:flex-start;gap:16px;padding:10px 20px 18px;background:var(--surface);border-bottom:1px solid var(--line)">
@@ -558,7 +560,7 @@ async function viewBookmark(id) {
     app.innerHTML = `
       <div class="row between no-print" style="background:var(--surface);padding:8px">
         <a href="#/book/${b.id}" class="btn ghost" aria-label="Back to book">${icon('back')}</a>
-        <span style="font-weight:600">Bookmark card</span>
+        <span class="row" style="gap:8px;font-weight:600">${logo(28)}Bookmark card</span>
         <button type="button" class="btn ghost" id="print" aria-label="Print bookmark">${icon('print')}</button>
       </div>
       <div class="bm-wrap">
@@ -602,7 +604,7 @@ async function viewImport() {
 
   app.innerHTML = `
     <header class="top">
-      <div><h1 class="title">Import</h1><p class="sub">Pull book details from Open Library</p></div>
+      <div class="row">${logo()}<div><h1 class="title">Import</h1><p class="sub">Pull book details from Open Library</p></div></div>
       <div class="seg" style="padding:4px;border-radius:12px;background:var(--bg)" id="tabs"></div>
     </header>
     <div class="content" id="panel"></div>

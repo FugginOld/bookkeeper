@@ -47,7 +47,9 @@ app = FastAPI(title="Book Keeper", lifespan=lifespan)
 async def require_sign_in(request: Request, call_next):
     path = request.scope["path"]  # what the router matches; request.url is built from the Host header
     if not path.startswith("/api/"):
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"  # recheck every time, so an upgrade is picked up
+        return response
     user = None
     if path not in PUBLIC_API:
         user = users.session_user(request.app.state.users, request.cookies.get(COOKIE))

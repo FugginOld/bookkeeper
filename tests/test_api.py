@@ -332,3 +332,15 @@ def test_add_from_search_does_not_add_a_second_edition(client):
 def test_search_page_must_be_positive(client):
     assert client.get("/api/search", params={"q": "martian", "page": 0}).status_code == 422
     assert client.get("/api/search", params={"q": "m"}).json() == {"total": 0, "results": []}
+
+
+def test_add_from_search_rejects_an_isbn_that_resolves_to_an_ebook(client, monkeypatch):
+    real = app.state.ol.lookup_isbn
+
+    async def resolves_to_ebook(isbn13):
+        return {**await real(isbn13), "format": "Ebook"}
+
+    monkeypatch.setattr(app.state.ol, "lookup_isbn", resolves_to_ebook)
+    r = client.post("/api/add/work", json={"ol_work_key": "OL17091839W"}).json()
+    b = client.get(f"/api/books/{r['id']}").json()
+    assert (b["title"], b["isbn13"], b["format"]) == ("The Martian", None, None)

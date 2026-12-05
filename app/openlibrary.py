@@ -56,6 +56,10 @@ NOT_PHYSICAL = re.compile(
 PRINT_LABEL = re.compile(r"paper ?back|hard ?cover|hard ?back|soft ?cover|binding|pocket|board book|turtleback", re.I)
 
 
+# a disc packed with a print book does not make it an audiobook
+PRINT_WITH_EXTRAS = re.compile(r"paper ?back|hard ?cover|hard ?back|soft ?cover|board book|^\s*book (and|with|\+)", re.I)
+
+
 class ISBNError(ValueError):
     pass
 
@@ -95,7 +99,8 @@ def isbn13_to_10(isbn13: str) -> str | None:
 
 
 def is_physical(label: str | None) -> bool:
-    return not NOT_PHYSICAL.search(label or "")
+    label = label or ""
+    return bool(PRINT_WITH_EXTRAS.search(label)) or not NOT_PHYSICAL.search(label)
 
 
 def _isbn13s(edition: dict) -> list[str]:
@@ -110,7 +115,10 @@ def _isbn13s(edition: dict) -> list[str]:
 
 def pick_edition(entries: list[dict], wanted: str | None = None) -> str | None:
     """ISBN-13 of the physical edition to add: `wanted` if it is one, else the best of them."""
-    physical = [(e, _isbn13s(e)) for e in entries if is_physical(e.get("physical_format"))]
+    # one ISBN often sits on a paperback and an e-book record, and looking it up can return the e-book
+    shared = {i for e in entries if not is_physical(e.get("physical_format")) for i in _isbn13s(e)}
+    physical = [(e, [i for i in _isbn13s(e) if i not in shared])
+                for e in entries if is_physical(e.get("physical_format"))]
     physical = [(e, isbns) for e, isbns in physical if isbns]
     if any(wanted in isbns for _, isbns in physical):
         return wanted

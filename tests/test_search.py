@@ -73,3 +73,17 @@ def test_pick_edition_doubts_an_english_tag_on_a_foreign_isbn():
     got = pick_edition([ed(french, "paperback", year="2021"), ed(PRINT, "paperback", year="1999")])
     assert got == PRINT
     assert pick_edition([ed(french, "paperback")]) == french  # still better than nothing
+
+
+def test_pick_edition_skips_an_isbn_shared_with_an_ebook():
+    shared = [ed(PRINT, "Paperback"), ed(PRINT, "Ebook")]  # real: The Martian, 9780804139038
+    assert pick_edition(shared) is None and pick_edition(shared, wanted=PRINT) is None
+    assert pick_edition(shared + [ed(TYPED, year="1999")]) == TYPED
+    assert pick_edition(shared + [ed(TYPED)], wanted=PRINT) == TYPED
+
+
+def test_a_print_book_sold_with_a_disc_is_physical():
+    for label in ("Paperback with CD", "Book and CD", "Hardcover + DVD", "Paperback & Audio CD", "Board book with CD"):
+        assert is_physical(label), label
+    for label in ("Audiobook and CD", "Audio book and CD", "E-book with CD", "Audio CD library binding", "Digital Audio"):
+        assert not is_physical(label), label

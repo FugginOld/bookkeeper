@@ -14,7 +14,7 @@ On Add: **the app picks a physical edition (chosen)**, one tap, though it may no
 
 ## Design
 
-**What counts as not physical:** an edition whose Open Library format label names audio (audio CD, cassette, MP3, Audible, Playaway, DAISY), an electronic book (e-book, EPUB, Kindle, electronic resource, digital, online) or microform. Matched on whole words, ignoring case. An edition with no label counts as physical.
+**What counts as not physical:** an edition whose Open Library format label names audio (audio CD, cassette, MP3, Audible, Playaway, DAISY), an electronic book (e-book, EPUB, Kindle, electronic resource, digital, online) or microform. Matched on whole words, ignoring case. An edition with no label counts as physical. A print label (paperback, hardcover, softcover, board book, "book and ...") still counts when it also names a disc. An ISBN also used by a non-physical edition is not picked, and a looked-up edition that turns out non-physical is not saved.
 
 **Picking the edition on Add.** The server reads the work's editions, drops the non-physical ones, and takes the best of the rest, in this order:
 

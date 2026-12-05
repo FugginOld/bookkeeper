@@ -681,14 +681,14 @@ async function viewImport() {
             out.innerHTML = '<p class="sub" style="margin:0" id="count"></p><div id="rows" style="display:flex;flex-direction:column;gap:10px"></div><button type="button" class="btn block" id="more">Show more</button>';
           }
           page += 1;
-          $('#rows').insertAdjacentHTML('beforeend', found.results.map((r, i) => row(r, res.length + i)).join(''));
+          $('#rows', out).insertAdjacentHTML('beforeend', found.results.map((r, i) => row(r, res.length + i)).join(''));
           res.push(...found.results);
-          $('#count').textContent = found.total ? `Showing ${res.length} of ${found.total}` : '0 results';
-          $('#more').hidden = page * 20 >= found.total;
+          $('#count', out).textContent = found.total ? `Showing ${res.length} of ${found.total}` : '0 results';
+          $('#more', out).hidden = page * 20 >= found.total;
         };
         out.onclick = async (e) => {
           if (e.target.closest('#more')) {
-            const more = $('#more');
+            const more = $('#more', out);
             more.disabled = true; more.innerHTML = '<span class="spin"></span>';
             try { await load(); } catch (err) { toast(err.message); }
             more.disabled = false; more.textContent = 'Show more';

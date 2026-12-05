@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import db, users
-from .openlibrary import SHELVES, ISBNError, OpenLibrary, normalize_isbn, pick_edition
+from .openlibrary import SHELVES, ISBNError, OpenLibrary, is_physical, normalize_isbn, pick_edition
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -283,6 +283,10 @@ async def lookup(request: Request, isbn: str):
 
 @app.post("/api/add/isbn")
 async def add_isbn(request: Request, body: AddISBN):
+    return await _add_isbn(request, body)
+
+
+async def _add_isbn(request: Request, body: AddISBN, physical_only: bool = False):
     isbn13 = _isbn(body.isbn)
     status = _status(body.status)
     c = conn(request)
@@ -293,6 +297,9 @@ async def add_isbn(request: Request, body: AddISBN):
         return {"id": owned, "duplicate": True}
     if not bid:
         meta = await ol(request).lookup_isbn(isbn13)
+        # the ISBN can belong to another record than the one it was picked from
+        if meta and physical_only and not is_physical(meta.get("format")):
+            raise HTTPException(404, f"ISBN {isbn13} is not a print edition")
         if not meta:
             with db.tx(c):
                 db.log_import(c, body.via, isbn13, "not_found")
@@ -320,7 +327,8 @@ async def add_work(request: Request, body: AddWork):
     isbn13 = pick_edition(await ol(request).editions(body.ol_work_key), wanted)  # never a not-physical one
     if isbn13:
         try:
-            return await add_isbn(request, AddISBN(isbn=isbn13, status=status, via="search", force=body.force))
+            return await _add_isbn(request, AddISBN(isbn=isbn13, status=status, via="search", force=body.force),
+                                   physical_only=True)
         except HTTPException as e:
             if e.status_code != 404:
                 raise

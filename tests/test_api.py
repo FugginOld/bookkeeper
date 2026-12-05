@@ -285,3 +285,19 @@ def test_new_library_is_opened_once_when_requests_race(client, monkeypatch):
     with ThreadPoolExecutor(5) as pool:
         got = list(pool.map(lambda _: conn(request), range(5)))
     assert len(opened) == 1 and all(c is got[0] for c in got)
+
+
+def test_icons_are_served_without_a_session(client):
+    anon = TestClient(app)
+    page = anon.get("/").text
+    assert 'rel="apple-touch-icon" href="/icon-180.png"' in page
+    listed = {i["src"]: i["sizes"] for i in anon.get("/manifest.webmanifest").json()["icons"]}
+    assert listed == {"/icon.svg": "any", "/icon-192.png": "192x192", "/icon-512.png": "512x512"}
+    assert anon.get("/icon.svg").headers["content-type"].startswith("image/svg+xml")
+    for size in (180, 192, 512):
+        r = anon.get(f"/icon-{size}.png")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+        # PNG header: width, height, bit depth, colour type (2 = RGB, no transparency)
+        assert int.from_bytes(r.content[16:20], "big") == int.from_bytes(r.content[20:24], "big") == size
+        if size == 180:
+            assert r.content[25] == 2

@@ -65,7 +65,7 @@ function signIn(message) {
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; } // stops the camera
   renderSeq++;
   app.innerHTML = `
-    <header class="top"><div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></header>
+    <header class="top"><div class="row"><img src="/icon.svg" width="64" height="64" alt=""><div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></div></header>
     <div class="content"><form class="card" id="signin">
       <label class="field">Name<input class="input" name="name" maxlength="64" autocomplete="username" autocapitalize="off" autocorrect="off" required></label>
       <label class="field">Password<input class="input" name="password" type="password" maxlength="1024" autocomplete="current-password" required></label>

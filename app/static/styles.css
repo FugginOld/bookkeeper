@@ -65,6 +65,8 @@ textarea.input { height: auto; padding: 10px 12px; line-height: 1.45; resize: ve
 .pill[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-dark); font-weight: 600; }
 .seg { display: flex; gap: 6px; }
 .seg .pill { flex: 1; min-height: 44px; font-size: 14px; }
+/* four labels do not fit one phone-width line: let them wrap inside their buttons */
+#tabs .pill { flex: 1 1 auto; padding: 0 4px; white-space: normal; }
 
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .book-row { display: flex; gap: 12px; align-items: center; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); }

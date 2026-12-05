@@ -50,6 +50,8 @@ proxy (Nginx Proxy Manager, SWAG, Caddy, Traefik…) with a certificate, e.g.
 `https://books.yourdomain`. The bookmark QR codes use whatever address you opened the app on,
 so print them from the HTTPS address.
 
+On a touch screen, tap the ISBN box before using a scanner; computers select it for you.
+
 Camera scanning uses the browser's built-in barcode detector where it exists (Chrome on
 Android) and falls back to the bundled ZXing library elsewhere (iPhone Safari, Firefox).
 

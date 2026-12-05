@@ -287,7 +287,7 @@ async function viewScan() {
         toast(r.duplicate ? `Already have “${b.title}”` : `Added “${b.title}” · ${STATUS[status]}`);
         $('#sheet').insertAdjacentHTML('beforeend', `<p class="note ${r.duplicate ? 'warn' : 'ok'}">${r.duplicate ? 'Already owned' : 'Added'}: <a href="#/book/${r.id}">${esc(b.title)}</a></p>`);
       } catch (e) { toast(e.message); }
-      $('#isbn').value = ''; busy = false; $('#isbn').focus();
+      $('#isbn').value = ''; busy = false; awaitScanner();
       return;
     }
     $('#sheet').innerHTML = `<p class="empty"><span class="spin"></span><br>Looking up ${esc(isbn)} on Open Library…</p>`;
@@ -339,7 +339,10 @@ async function viewScan() {
     }
   }
 
-  function resume() { busy = false; current = null; $('#isbn').value = ''; idle(); $('#isbn').focus(); }
+  // lets a USB scanner type straight in; on a touch screen focusing would pop the number pad uninvited
+  function awaitScanner() { if (matchMedia('(pointer: fine)').matches) $('#isbn').focus(); }
+
+  function resume() { busy = false; current = null; $('#isbn').value = ''; idle(); awaitScanner(); }
 
   function onCode(text) {
     const digits = String(text).replace(/\D/g, '');
@@ -408,7 +411,7 @@ async function viewScan() {
   $('#isbnForm').onsubmit = (ev) => { ev.preventDefault(); busy = false; lookup($('#isbn').value); };
 
   idle();
-  $('#isbn').focus();
+  awaitScanner();
   startCamera();
 
   return () => {

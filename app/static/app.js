@@ -31,6 +31,8 @@ async function api(path, opts = {}) {
   const r = await fetch('/api' + path, init);
   let data = null;
   try { data = await r.json(); } catch (_) { /* empty */ }
+  // never settles, so the view that asked cannot draw its error over the sign-in screen
+  if (r.status === 401 && path !== '/login') { signIn(data && data.detail); return new Promise(() => {}); }
   if (!r.ok) {
     const d = data && data.detail;
     throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? d.map((x) => x.msg).join('; ') : `Request failed (${r.status})`);
@@ -51,6 +53,41 @@ const prefs = {
   get(k, d) { try { const v = localStorage.getItem('bk.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
   set(k, v) { try { localStorage.setItem('bk.' + k, JSON.stringify(v)); } catch (_) { /* private mode */ } },
 };
+
+// typed by one person, so the next one on this device must not see them
+function clearPersonal() {
+  try { ['lastSearch', 'olUser'].forEach((k) => localStorage.removeItem('bk.' + k)); } catch (_) { /* private mode */ }
+}
+
+function signIn(message) {
+  $('.nav').hidden = true;
+  if ($('#signin')) return;
+  if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; } // stops the camera
+  renderSeq++;
+  app.innerHTML = `
+    <header class="top"><div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></header>
+    <div class="content"><form class="card" id="signin">
+      <label class="field">Name<input class="input" name="name" maxlength="64" autocomplete="username" autocapitalize="off" autocorrect="off" required></label>
+      <label class="field">Password<input class="input" name="password" type="password" maxlength="1024" autocomplete="current-password" required></label>
+      <p class="note" id="signinMsg" role="alert">${esc(message)}</p>
+      <button class="btn primary">Sign in</button>
+    </form></div>`;
+  $('#signin').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const { name, password } = ev.target.elements;
+    const button = $('#signin button');
+    button.disabled = true;
+    try {
+      await api('/login', { method: 'POST', body: { name: name.value, password: password.value } });
+      clearPersonal();
+      location.reload(); // keeps the address (a bookmark card link) and drops everything held in memory
+    } catch (e) {
+      $('#signinMsg').textContent = e.message;
+      $('#signinMsg').classList.add('warn');
+      button.disabled = false;
+    }
+  };
+}
 
 function parseDate(s) {
   if (!s) return null;
@@ -572,6 +609,9 @@ async function viewImport() {
     <div class="content" style="padding-top:0"><div class="card" style="flex-direction:row;align-items:center">
       <div class="grow"><h2 style="font-size:15px">Backup</h2><div class="sub">Download your whole library as a spreadsheet.</div></div>
       <a class="btn" href="/api/export.csv" download>Export CSV</a></div>
+      <div class="card" style="flex-direction:row;align-items:center">
+      <div class="grow"><h2 style="font-size:15px">Account</h2><div class="sub" id="who">&nbsp;</div></div>
+      <button type="button" class="btn" id="signout">Sign out</button></div>
       <div class="card"><h2 style="font-size:15px">Appearance</h2>
         <div class="seg" role="group" aria-label="Appearance" id="theme">${[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([id, l]) =>
           `<button type="button" class="pill" data-theme-choice="${id}">${l}</button>`).join('')}</div></div></div>`;
@@ -589,6 +629,15 @@ async function viewImport() {
     drawTheme(choice);
   };
   drawTheme(prefs.get('theme', 'system'));
+
+  $('#signout').onclick = async () => {
+    try { await api('/logout', { method: 'POST' }); } catch (e) { toast(e.message); return; }
+    clearPersonal();
+    location.replace('/');
+  };
+  // also notices an expired session on this tab before Export CSV is tapped
+  api('/me').then((me) => { const who = $('#who'); if (who) who.textContent = `Signed in as ${me.name}`; })
+    .catch((e) => toast(e.message));
 
   function drawTabs() {
     $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill" data-tab="${id}" aria-pressed="${tab === id}" style="border:0;${tab === id ? 'background:var(--raised);box-shadow:0 1px 2px rgba(0,0,0,.1);color:var(--ink)' : 'background:transparent'}">${l}</button>`).join('');
@@ -706,6 +755,7 @@ let renderSeq = 0;
 
 async function render() {
   const seq = ++renderSeq;
+  $('.nav').hidden = false;
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; }
   const hash = location.hash || '#/';
   const [, view, nav] = ROUTES.find(([re]) => re.test(hash)) || ROUTES[0];

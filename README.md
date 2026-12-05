@@ -95,6 +95,10 @@ see `GENRE_RULES` in `openlibrary.py`). Change any book's genre on its page.
 **Duplicates** are caught by ISBN, Open Library edition/work, or title + author, so re-running an
 import is safe. Scanning a book you own warns you and offers "Add another copy".
 
+**Search matches titles and authors.** Every word you type has to be in a book's title (in any
+edition or language) or an author's name. Put quotes around a phrase to send it exactly as typed.
+Summaries and study guides are hidden unless your search asks for one.
+
 **Search adds print editions.** Audiobook and e-book editions are skipped, going by Open Library's
 format labels; an edition with no label counts as print, so one can occasionally slip through.
 

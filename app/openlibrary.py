@@ -60,6 +60,19 @@ PRINT_LABEL = re.compile(r"paper ?back|hard ?cover|hard ?back|soft ?cover|bindin
 PRINT_WITH_EXTRAS = re.compile(r"paper ?back|hard ?cover|hard ?back|soft ?cover|board book|^\s*book (and|with|\+)", re.I)
 
 
+MATCH_FIELDS = ("title", "subtitle", "alternative_title", "author_name")
+STOP_WORDS = {"the", "a", "an", "and", "of", "or", "not"}
+
+# books about a book; shown only when the search asks for them
+SECONDARY_TITLE = re.compile(
+    r"^\s*summary\b|\bsummary (of|and|&)|\bstudy guide\b|\breading guide\b|\bwork ?book (for|on)\b|"
+    r"\bconversation starters\b|\bkey takeaways\b|\b(trivia|quiz) (quiz|book)\b|\b(sparknotes|cliffs ?notes|classicnotes)\b",
+    re.I)
+SECONDARY_AUTHOR = re.compile(r"supersummary|sparknotes|cliffs ?notes|bookrags|instaread|quickread|gradesaver", re.I)
+ASKS_FOR_SECONDARY = re.compile(
+    r"\b(summary|guide|workbook|work book|trivia|quiz|sparknotes|cliffs ?notes|classicnotes)\b", re.I)
+
+
 class ISBNError(ValueError):
     pass
 
@@ -136,6 +149,21 @@ def pick_edition(entries: list[dict], wanted: str | None = None) -> str | None:
         )
 
     return min(physical, key=rank)[1][0] if physical else None
+
+
+def search_query(q: str) -> str:
+    """Every word must be in a title (any edition's) or an author name. ISBNs and quoted searches go as typed."""
+    if '"' in q or re.fullmatch(r"\d{9}[\dXx]|\d{13}", re.sub(r"[\s-]", "", q)):
+        return q
+    words = [w for w in re.findall(r"\w+(?:['’]\w+)*", q.lower()) if w not in STOP_WORDS]
+    if not words:
+        return q
+    return " AND ".join("(" + " OR ".join(f"{f}:({w})" for f in MATCH_FIELDS) + ")" for w in words)
+
+
+def _is_secondary(doc: dict) -> bool:
+    return bool(SECONDARY_TITLE.search(doc.get("title") or "")
+                or any(SECONDARY_AUTHOR.search(a) for a in doc.get("author_name") or []))
 
 
 def pick_genre(subjects) -> str | None:
@@ -254,13 +282,15 @@ class OpenLibrary:
         data = await self._get(
             "/search.json",
             {
-                "q": q,
+                "q": search_query(q),
                 "page": page,
                 "limit": limit,
                 "fields": "key,title,author_name,author_key,first_publish_year,isbn,cover_i,cover_edition_key,subject,format",
             },
         ) or {}
         docs = data.get("docs") or []
+        if not ASKS_FOR_SECONDARY.search(q):
+            docs = [d for d in docs if not _is_secondary(d)]
         hidden = await asyncio.gather(*(self._no_physical_edition(d) for d in docs))
         out = []
         for d, hide in zip(docs, hidden):

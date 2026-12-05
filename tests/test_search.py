@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 
-from app.openlibrary import OpenLibrary, is_physical, pick_edition
+from app.openlibrary import OpenLibrary, is_physical, pick_edition, search_query
 
 PRINT, AUDIO, EBOOK, TYPED = "9780553418026", "9780804139021", "9780804139038", "9780306406157"
 
@@ -87,3 +87,34 @@ def test_a_print_book_sold_with_a_disc_is_physical():
         assert is_physical(label), label
     for label in ("Audiobook and CD", "Audio book and CD", "E-book with CD", "Audio CD library binding", "Digital Audio"):
         assert not is_physical(label), label
+
+
+def test_search_query_requires_every_word_in_a_title_or_author():
+    q = search_query("The Stranger, Camus")
+    assert q == ("(title:(stranger) OR subtitle:(stranger) OR alternative_title:(stranger) OR author_name:(stranger))"
+                 " AND (title:(camus) OR subtitle:(camus) OR alternative_title:(camus) OR author_name:(camus))")
+    assert "title:(salem's)" in search_query("salem's lot")
+    assert "AND" not in search_query("catch (AND) OR : * ~")  # operators and symbols never reach Open Library
+    for as_typed in ("9780553418026", "978-0-553-41802-6", "080442957X", '"project hail mary"', "the a of"):
+        assert search_query(as_typed) == as_typed
+
+
+def test_search_hides_summaries_and_study_guides():
+    titles = [("Project Hail Mary", "Andy Weir"), ("SUMMARY and REVIEW : PROJECT HAIL MARY", "Unique Summary"),
+              ("Summary of Andy Weir's Project Hail Mary", "Irb Media"), ("WorkBook For", "Anis Idire"),
+              ("Study Guide -- The Other Wes Moore by Wes Moore", "SuperSummary"), ("Project Hail Mary", "SuperSummary"),
+              ("ClassicNotes GradeSaver on The Alchemist", "Anthony Arroyo"), ("Trivia", "Logan Pearsall Smith"),
+              ("The Analysis of Beauty", "William Hogarth"), ("A Study in Scarlet", "Arthur Conan Doyle")]
+    sent = []
+
+    def handler(request):
+        sent.append(request.url.params["q"])
+        return httpx.Response(200, json={"numFound": len(titles), "docs": [
+            {"key": f"/works/OL{i}W", "title": t, "author_name": [a]} for i, (t, a) in enumerate(titles)]})
+
+    client = OpenLibrary(httpx.AsyncClient(base_url="https://openlibrary.org", transport=httpx.MockTransport(handler)))
+    got = asyncio.run(client.search("mary"))
+    assert [r["title"] for r in got["results"]] == ["Project Hail Mary", "Trivia", "The Analysis of Beauty", "A Study in Scarlet"]
+    assert sent == [search_query("mary")]
+    # asking for one shows them
+    assert len(asyncio.run(client.search("mary study guide"))["results"]) == len(titles)

@@ -683,8 +683,9 @@ async function viewImport() {
           page += 1;
           $('#rows', out).insertAdjacentHTML('beforeend', found.results.map((r, i) => row(r, res.length + i)).join(''));
           res.push(...found.results);
-          $('#count', out).textContent = found.total ? `Showing ${res.length} of ${found.total}` : '0 results';
-          $('#more', out).hidden = page * 20 >= found.total;
+          const more = page * 20 < found.total;
+          $('#count', out).textContent = more ? `Showing ${res.length} of ${found.total}` : `${res.length} result${res.length === 1 ? '' : 's'}`;
+          $('#more', out).hidden = !more;
         };
         out.onclick = async (e) => {
           if (e.target.closest('#more')) {

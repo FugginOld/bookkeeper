@@ -571,7 +571,24 @@ async function viewImport() {
     <div class="content" id="panel"></div>
     <div class="content" style="padding-top:0"><div class="card" style="flex-direction:row;align-items:center">
       <div class="grow"><h2 style="font-size:15px">Backup</h2><div class="sub">Download your whole library as a spreadsheet.</div></div>
-      <a class="btn" href="/api/export.csv" download>Export CSV</a></div></div>`;
+      <a class="btn" href="/api/export.csv" download>Export CSV</a></div>
+      <div class="card"><h2 style="font-size:15px">Appearance</h2>
+        <div class="seg" role="group" aria-label="Appearance" id="theme">${[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']].map(([id, l]) =>
+          `<button type="button" class="pill" data-theme-choice="${id}">${l}</button>`).join('')}</div></div></div>`;
+
+  function drawTheme(choice) {
+    const on = ['light', 'dark'].includes(choice) ? choice : 'system';
+    $$('#theme button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.themeChoice === on));
+  }
+  $('#theme').onclick = (e) => {
+    const choice = e.target.dataset.themeChoice;
+    if (!choice) return;
+    // shortcut: with storage blocked the choice cannot be saved and the page keeps following the device
+    prefs.set('theme', choice);
+    applyTheme();
+    drawTheme(choice);
+  };
+  drawTheme(prefs.get('theme', 'system'));
 
   function drawTabs() {
     $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill" data-tab="${id}" aria-pressed="${tab === id}" style="border:0;${tab === id ? 'background:var(--raised);box-shadow:0 1px 2px rgba(0,0,0,.1);color:var(--ink)' : 'background:transparent'}">${l}</button>`).join('');

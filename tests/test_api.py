@@ -1,0 +1,177 @@
+"""End-to-end API tests with Open Library mocked (no network needed)."""
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db
+from app.main import app
+from app.openlibrary import ISBNError, OpenLibrary, normalize_isbn, pick_genre
+
+MARTIAN = "9780553418026"
+
+EDITION = {
+    "key": "/books/OL26420821M", "title": "The Martian", "works": [{"key": "/works/OL17091839W"}],
+    "covers": [12065533], "publishers": ["Broadway Books"], "publish_date": "2014", "number_of_pages": 388,
+    "isbn_13": [MARTIAN], "isbn_10": ["0553418025"], "physical_format": "Paperback",
+}
+WORK = {
+    "key": "/works/OL17091839W", "title": "The Martian", "first_publish_date": "2011",
+    "authors": [{"author": {"key": "/authors/OL7234434A"}, "type": {"key": "/type/author_role"}}],
+    "subjects": ["Mars (Planet) -- Fiction", "Science fiction", "Survival"],
+}
+LOG = {
+    "page": 1, "numFound": 2,
+    "reading_log_entries": [
+        {"work": {"title": "Dune", "key": "/works/OL893415W", "author_keys": ["/authors/OL79034A"],
+                  "author_names": ["Frank Herbert"], "first_publish_year": 1965, "cover_id": 11481354,
+                  "edition_key": ["OL1M"], "cover_edition_key": "OL1M"},
+         "logged_edition": "/books/OL1M", "logged_date": "2026/10/12, 20:01:00"},
+        {"work": {"title": "The Martian", "key": "/works/OL17091839W", "author_keys": ["/authors/OL7234434A"],
+                  "author_names": ["Andy Weir"], "first_publish_year": 2011, "cover_id": 12065533},
+         "logged_edition": None, "logged_date": "2026/11/01, 10:00:00"},
+    ],
+}
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    p = request.url.path
+    page = request.url.params.get("page", "1")
+    routes = {
+        f"/isbn/{MARTIAN}.json": EDITION,
+        "/works/OL17091839W.json": WORK,
+        "/works/OL893415W.json": {"title": "Dune", "subjects": ["Science fiction", "Dune (Imaginary place)"]},
+        "/authors/OL7234434A.json": {"name": "Andy Weir"},
+        "/search.json": {"numFound": 1, "docs": [{
+            "key": "/works/OL17091839W", "title": "The Martian", "author_name": ["Andy Weir"],
+            "author_key": ["OL7234434A"], "first_publish_year": 2011, "isbn": ["0553418025", MARTIAN],
+            "cover_i": 12065533, "subject": ["Science fiction"]}]},
+    }
+    if p == "/people/joe/books/already-read.json":
+        return httpx.Response(200, json=LOG if page == "1" else {"page": 2, "reading_log_entries": []})
+    if p.startswith("/people/joe/books/"):
+        return httpx.Response(200, json={"page": 1, "numFound": 0, "reading_log_entries": []})
+    if p in routes:
+        return httpx.Response(200, json=routes[p])
+    return httpx.Response(404, json={"error": "notfound"})
+
+
+@pytest.fixture
+def client():
+    app.state.conn = db.connect(":memory:")
+    db.init(app.state.conn)
+    app.state.ol = OpenLibrary(httpx.AsyncClient(base_url="https://openlibrary.org",
+                                                 transport=httpx.MockTransport(handler)))
+    with TestClient(app) as c:
+        yield c
+    del app.state.conn, app.state.ol
+
+
+def test_isbn_normalize():
+    assert normalize_isbn("978-0-553-41802-6") == MARTIAN
+    assert normalize_isbn("0553418025") == MARTIAN
+    assert normalize_isbn("080442957X") == "9780804429573"
+    for bad in ("9780553418027", "12345", "5012345678900"):
+        with pytest.raises(ISBNError):
+            normalize_isbn(bad)
+
+
+def test_genre_rules():
+    assert pick_genre(["Mars (Planet) -- Fiction", "Science fiction"]) == "Science fiction"
+    assert pick_genre(["Habit", "Self-actualization (Psychology)"]) == "Self-help"
+    assert pick_genre([]) is None
+    assert db.sort_name("Andy Weir") == "Weir, Andy"
+    assert db.sort_name("Martin Luther King Jr.") == "King, Martin Luther, Jr."
+
+
+def test_scan_lookup_add_and_duplicate(client):
+    r = client.get(f"/api/lookup/{MARTIAN}")
+    assert r.status_code == 200
+    b = r.json()["book"]
+    assert b["title"] == "The Martian" and b["authors"][0]["name"] == "Andy Weir"
+    assert b["genre"] == "Science fiction" and b["page_count"] == 388
+    assert b["cover_url"].endswith("/b/id/12065533-M.jpg")
+    assert r.json()["owned_id"] is None
+
+    r = client.post("/api/add/isbn", json={"isbn": "0553418025", "status": "reading"})
+    assert r.status_code == 200 and r.json()["duplicate"] is False
+    lib_id = r.json()["id"]
+    assert client.get(f"/api/lookup/{MARTIAN}").json()["owned_id"] == lib_id
+    assert client.post("/api/add/isbn", json={"isbn": MARTIAN}).json() == {"id": lib_id, "duplicate": True}
+
+    book = client.get(f"/api/books/{lib_id}").json()
+    assert book["author"] == "Andy Weir" and book["status"] == "reading" and book["started_on"]
+
+
+def test_unknown_and_invalid_isbn(client):
+    assert client.get("/api/lookup/9780000000002").status_code == 404
+    assert client.get("/api/lookup/9780553418027").status_code == 400
+
+
+def test_bookmarks_finish_and_sort(client):
+    lib_id = client.post("/api/add/isbn", json={"isbn": MARTIAN}).json()["id"]
+    client.post("/api/add/manual", json={"title": "The Hobbit", "author": "J.R.R. Tolkien", "genre": "Fantasy",
+                                         "page_count": 300, "status": "finished"})
+    client.post("/api/add/manual", json={"title": "Atomic Habits", "author": "James Clear", "genre": "Self-help"})
+
+    b = client.post(f"/api/books/{lib_id}/bookmarks", json={"page": 97, "chapter": "8", "note": "Potatoes"}).json()
+    assert b["status"] == "reading"  # first bookmark starts the book
+    assert b["bookmark"]["page"] == 97 and b["bookmark"]["percent"] == 25.0
+    b = client.post(f"/api/books/{lib_id}/bookmarks", json={"page": 194}).json()
+    assert b["bookmark"]["page"] == 194 and len(b["history"]) == 2
+    assert sum(h["is_current"] for h in b["history"]) == 1
+
+    b = client.patch(f"/api/books/{lib_id}", json={"status": "finished"}).json()
+    assert b["status"] == "finished" and b["finished_on"] and b["bookmark"] is None
+
+    titles = lambda **kw: [x["title"] for x in client.get("/api/books", params=kw).json()]
+    assert titles(sort="title") == ["Atomic Habits", "The Hobbit", "The Martian"]
+    assert titles(sort="author") == ["Atomic Habits", "The Hobbit", "The Martian"]  # Clear, Tolkien, Weir
+    assert titles(sort="genre") == ["The Hobbit", "The Martian", "Atomic Habits"]
+    assert titles(sort="title", dir="desc")[0] == "The Martian"
+    assert titles(status="to_read") == ["Atomic Habits"]
+    assert titles(q="tolkien") == ["The Hobbit"]
+    assert titles(q="0553418025") == ["The Martian"]
+    assert client.get("/api/stats").json() == {"total": 3, "to_read": 1, "reading": 0, "finished": 2}
+
+
+def test_search_and_add_work(client):
+    res = client.get("/api/search", params={"q": "andy weir"}).json()
+    assert res[0]["isbn13"] == MARTIAN and res[0]["owned_id"] is None
+    r = client.post("/api/add/work", json={"ol_work_key": "OL17091839W", "isbn13": MARTIAN}).json()
+    assert r["duplicate"] is False
+    assert client.get("/api/search", params={"q": "andy weir"}).json()[0]["owned_id"] == r["id"]
+
+
+def test_reading_log_import(client):
+    client.post("/api/add/isbn", json={"isbn": MARTIAN})  # already owned -> skipped
+    s = client.post("/api/import/reading-log", json={"username": "joe"}).json()
+    assert s["added"] == 1 and s["skipped"] == 1
+    dune = [b for b in client.get("/api/books").json() if b["title"] == "Dune"][0]
+    assert dune["status"] == "finished" and dune["finished_on"] == "2026-10-12"
+    assert dune["genre"] == "Science fiction" and dune["author"] == "Frank Herbert"
+    # running it again adds nothing
+    assert client.post("/api/import/reading-log", json={"username": "joe"}).json()["added"] == 0
+    assert client.post("/api/import/reading-log", json={"username": "nobody"}).status_code == 404
+
+
+def test_isbn_list_and_export_and_delete(client):
+    r = client.post("/api/import/isbns", json={"isbns": f"{MARTIAN}\n9780000000002\nabc\n0553418025"}).json()
+    assert r["counts"] == {"added": 1, "duplicate": 1, "not_found": 1, "invalid": 1}
+    csv_text = client.get("/api/export.csv").text
+    assert "The Martian" in csv_text and csv_text.startswith("title,author")
+    lib_id = r["results"][0]["id"]
+    assert client.delete(f"/api/books/{lib_id}").status_code == 200
+    assert client.get("/api/books").json() == []
+    assert client.get(f"/api/lookup/{MARTIAN}").json()["owned_id"] is None
+
+
+def test_front_end_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "Book Keeper" in r.text
+    assert client.get("/app.js").status_code == 200
+
+
+def test_reading_log_skips_hand_added_duplicate(client):
+    client.post("/api/add/manual", json={"title": "Dune", "author": "Frank Herbert"})
+    s = client.post("/api/import/reading-log", json={"username": "joe", "shelves": ["already-read"]}).json()
+    assert s["added"] == 1 and s["skipped"] == 1  # Dune matched by title+author; The Martian added

@@ -1,0 +1,704 @@
+/* Book Keeper front end — plain JS, no build step. */
+'use strict';
+
+const app = document.getElementById('app');
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICONS = {
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M10 8v8M13 8v8M17 8v8"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  check: '<path d="M5 12l5 5L20 7"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
+  mark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  print: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>',
+  flash: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
+};
+const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+
+const STATUS = { to_read: 'To read', reading: 'Reading', finished: 'Finished' };
+const COVER_COLORS = ['#2F4858', '#9A5B2E', '#3D5A40', '#5B4B73', '#8A3B3B', '#24505F', '#6B5B2E', '#B8492E', '#4A5A6A'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+async function api(path, opts = {}) {
+  const init = { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } };
+  if (init.body && typeof init.body !== 'string') init.body = JSON.stringify(init.body);
+  const r = await fetch('/api' + path, init);
+  let data = null;
+  try { data = await r.json(); } catch (_) { /* empty */ }
+  if (!r.ok) {
+    const d = data && data.detail;
+    throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? d.map((x) => x.msg).join('; ') : `Request failed (${r.status})`);
+  }
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  let t = $('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 3200);
+}
+
+const prefs = {
+  get(k, d) { try { const v = localStorage.getItem('bk.' + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem('bk.' + k, JSON.stringify(v)); } catch (_) { /* private mode */ } },
+};
+
+function parseDate(s) {
+  if (!s) return null;
+  const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : null;
+}
+function fmtDate(s, withYear) {
+  const d = parseDate(s);
+  if (!d) return '';
+  const y = withYear || d.getFullYear() !== new Date().getFullYear() ? `, ${d.getFullYear()}` : '';
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}${y}`;
+}
+function fmtTime(s) {
+  const d = parseDate(s);
+  return d ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+}
+const daysBetween = (a, b) => Math.max(1, Math.round((parseDate(b) - parseDate(a)) / 864e5) + 1);
+
+function coverHTML(b, lg) {
+  const t = (b.title || '?').replace(/^(the|a|an)\s+/i, '');
+  let h = 0;
+  for (const c of b.title || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const img = b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  return `<div class="cover${lg ? ' lg' : ''}" aria-hidden="true" style="background:${COVER_COLORS[h % COVER_COLORS.length]}">${esc(t.charAt(0).toUpperCase())}${img}</div>`;
+}
+
+function loadScript(src) {
+  return new Promise((ok, fail) => {
+    if ($(`script[src="${src}"]`)) return ok();
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = () => fail(new Error('Could not load ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+/* ---------------- Library ---------------- */
+
+function statusLine(b) {
+  if (b.status === 'reading') {
+    const bm = b.bookmark;
+    const txt = bm && bm.page != null ? (b.page_count ? `p. ${bm.page}/${b.page_count}` : `p. ${bm.page}`) : 'Reading';
+    const bar = bm && bm.percent != null ? `<div class="bar"><i style="width:${bm.percent}%"></i></div>` : '';
+    return `<div class="row" style="gap:8px;margin-top:4px">${bar}<span class="st reading" style="margin:0">${esc(txt)}</span></div>`;
+  }
+  if (b.status === 'finished') return `<span class="st finished">${icon('check', 'sm')}Finished ${esc(fmtDate(b.finished_on))}</span>`;
+  return `<span class="st to_read">To read · added ${esc(fmtDate(b.acquired_on))}</span>`;
+}
+
+function bookRow(b) {
+  return `<a class="book-row" href="#/book/${b.id}">${coverHTML(b)}
+    <div class="grow" style="display:flex;flex-direction:column;gap:3px">
+      <div class="b-title">${esc(b.title)}</div>
+      <div class="b-meta">${esc(b.author)} · ${esc(b.genre)}</div>
+      ${statusLine(b)}
+    </div>${icon('chev', 'sm')}</a>`;
+}
+
+async function viewLibrary() {
+  const st = { status: prefs.get('status', ''), sort: prefs.get('sort', 'title'), dir: prefs.get('dir', 'asc'), q: '' };
+  app.innerHTML = `
+    <header class="top">
+      <div class="row between">
+        <div><h1 class="title">My Library</h1><p class="sub" id="stats">&nbsp;</p></div>
+        <a class="icon-btn" href="#/scan" aria-label="Scan a book barcode">${icon('scan')}</a>
+      </div>
+      <label class="search">${icon('search', 'sm')}<span class="sr">Search your library</span>
+        <input type="search" id="q" placeholder="Search title, author, genre, ISBN" autocomplete="off"></label>
+      <div class="chips" id="filters"></div>
+    </header>
+    <div class="sortbar" id="sorts"></div>
+    <div class="content" id="list"><p class="empty"><span class="spin"></span></p></div>`;
+
+  const FILTERS = [['', 'All'], ['reading', 'Reading'], ['to_read', 'To read'], ['finished', 'Finished']];
+  const SORTS = [['title', 'Title'], ['author', 'Author'], ['genre', 'Genre'], ['added', 'Added'], ['finished', 'Finished']];
+  let stats = {};
+
+  function drawControls() {
+    $('#filters').innerHTML = FILTERS.map(([id, l]) =>
+      `<button class="chip" data-f="${id}" aria-pressed="${st.status === id}">${l} <span class="n">${id ? stats[id] ?? 0 : stats.total ?? 0}</span></button>`).join('');
+    const dirLabel = ['added', 'finished'].includes(st.sort) ? (st.dir === 'asc' ? 'Oldest' : 'Newest') : (st.dir === 'asc' ? 'A–Z' : 'Z–A');
+    $('#sorts').innerHTML = `${icon('sort', 'sm')}<span class="sr">Sort by</span>` + SORTS.map(([id, l]) =>
+      `<button class="pill" data-s="${id}" aria-pressed="${st.sort === id}">${l}</button>`).join('') +
+      `<button class="pill" id="dir" aria-label="Reverse sort order">${dirLabel}</button>`;
+  }
+
+  async function refresh() {
+    const qs = new URLSearchParams({ sort: st.sort, dir: st.dir });
+    if (st.status) qs.set('status', st.status);
+    if (st.q) qs.set('q', st.q);
+    try {
+      const [s, books] = await Promise.all([api('/stats'), api('/books?' + qs)]);
+      stats = s;
+      $('#stats').textContent = `${s.total} books · ${s.reading} reading · ${s.finished} finished`;
+      drawControls();
+      $('#list').innerHTML = books.length ? books.map(bookRow).join('') :
+        (s.total ? '<p class="empty">No books match.</p>' :
+          `<div class="empty"><p>Your library is empty.</p><p><a class="btn primary" href="#/scan">${icon('scan')}Scan your first book</a></p><p><a href="#/import">or import from Open Library</a></p></div>`);
+    } catch (e) {
+      $('#list').innerHTML = `<p class="note warn">${esc(e.message)}</p>`;
+    }
+  }
+
+  app.addEventListener('click', onClick);
+  function onClick(ev) {
+    const f = ev.target.closest('[data-f]'), s = ev.target.closest('[data-s]'), d = ev.target.closest('#dir');
+    if (f) { st.status = f.dataset.f; prefs.set('status', st.status); refresh(); }
+    else if (s) {
+      if (st.sort !== s.dataset.s) st.dir = ['added', 'finished'].includes(s.dataset.s) ? 'desc' : 'asc';
+      st.sort = s.dataset.s; prefs.set('sort', st.sort); prefs.set('dir', st.dir); refresh();
+    } else if (d) { st.dir = st.dir === 'asc' ? 'desc' : 'asc'; prefs.set('dir', st.dir); refresh(); }
+  }
+  let deb;
+  $('#q').addEventListener('input', (e) => { clearTimeout(deb); deb = setTimeout(() => { st.q = e.target.value.trim(); refresh(); }, 200); });
+  drawControls();
+  await refresh();
+  return () => app.removeEventListener('click', onClick);
+}
+
+/* ---------------- Scan ---------------- */
+
+function statusSeg(name, current) {
+  return `<div class="seg" role="group" aria-label="Status">${Object.entries(STATUS).map(([id, l]) =>
+    `<button type="button" class="pill" data-${name}="${id}" aria-pressed="${current === id}">${l}</button>`).join('')}</div>`;
+}
+
+function manualForm(isbn, status) {
+  return `<form id="manual" class="card" style="padding:0;border:0;gap:10px">
+    <label class="field">Title<input class="input" name="title" required></label>
+    <label class="field">Author<input class="input" name="author"></label>
+    <div class="row"><label class="field grow">ISBN<input class="input" name="isbn" value="${esc(isbn || '')}" inputmode="numeric"></label>
+      <label class="field" style="width:110px">Pages<input class="input" name="page_count" inputmode="numeric"></label></div>
+    <label class="field">Genre<input class="input" name="genre" list="genres"></label>
+    <input type="hidden" name="status" value="${esc(status)}">
+    <button class="btn primary big">Add to library</button></form>`;
+}
+
+async function submitManual(form) {
+  const fd = Object.fromEntries(new FormData(form));
+  const body = { title: fd.title, author: fd.author || null, isbn: fd.isbn || null, genre: fd.genre || null,
+    page_count: fd.page_count ? parseInt(fd.page_count, 10) : null, status: fd.status || 'to_read' };
+  const r = await api('/add/manual', { method: 'POST', body });
+  toast(r.duplicate ? 'Already in your library' : `Added “${body.title}”`);
+  return r;
+}
+
+async function genreDatalist() {
+  try {
+    const g = await api('/genres');
+    let dl = $('#genres');
+    if (!dl) { dl = document.createElement('datalist'); dl.id = 'genres'; document.body.appendChild(dl); }
+    dl.innerHTML = g.map((n) => `<option value="${esc(n)}">`).join('');
+  } catch (_) { /* optional */ }
+}
+
+async function viewScan() {
+  let status = prefs.get('scanStatus', 'to_read');
+  let autoAdd = prefs.get('autoAdd', false);
+  let busy = false, lastCode = '', lastAt = 0, stream = null, timer = null, controls = null, stopped = false, current = null;
+
+  document.body.classList.add('scan');
+  app.innerHTML = `
+    <div class="scan-top">
+      <a href="#/" aria-label="Back to library">${icon('back')}</a>
+      <h1 style="font:600 18px var(--display)">Scan barcode</h1>
+      <button type="button" id="torch" aria-label="Toggle flashlight" hidden>${icon('flash')}</button><span id="torchSpacer" style="width:44px"></span>
+    </div>
+    <div class="cam"><video id="video" playsinline muted></video>
+      <div class="finder" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+      <div class="cam-msg" id="camMsg">Starting camera…</div></div>
+    <form class="scan-form" id="isbnForm">
+      <label for="isbn" class="sr">ISBN</label>
+      <input id="isbn" class="input" inputmode="numeric" autocomplete="off" placeholder="Type an ISBN or use a USB scanner">
+      <button class="btn">Look up</button>
+    </form>
+    <section class="sheet" id="sheet" aria-label="Scan result"></section>`;
+
+  function idle() {
+    $('#sheet').innerHTML = `
+      <div><div class="label" style="margin-bottom:6px">Add scanned books as</div>${statusSeg('st', status)}</div>
+      <label class="row" style="min-height:44px;font-size:14px"><input type="checkbox" id="auto" ${autoAdd ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--accent)">
+        Add automatically (no confirm step — good for scanning a whole shelf)</label>
+      <p class="note">Point the camera at the barcode on the back cover. A USB or Bluetooth barcode scanner works too: it types into the box above and presses Enter.</p>`;
+  }
+
+  async function lookup(raw) {
+    const isbn = String(raw).replace(/[^0-9Xx]/g, '');
+    if (!isbn || busy) return;
+    busy = true;
+    if (navigator.vibrate) navigator.vibrate(60);
+    $('#isbn').value = isbn;
+    if (autoAdd) {
+      try {
+        const r = await api('/add/isbn', { method: 'POST', body: { isbn, status, via: 'scan' } });
+        const b = await api('/books/' + r.id);
+        toast(r.duplicate ? `Already have “${b.title}”` : `Added “${b.title}” · ${STATUS[status]}`);
+        $('#sheet').insertAdjacentHTML('beforeend', `<p class="note ${r.duplicate ? 'warn' : 'ok'}">${r.duplicate ? 'Already owned' : 'Added'}: <a href="#/book/${r.id}">${esc(b.title)}</a></p>`);
+      } catch (e) { toast(e.message); }
+      $('#isbn').value = ''; busy = false; $('#isbn').focus();
+      return;
+    }
+    $('#sheet').innerHTML = `<p class="empty"><span class="spin"></span><br>Looking up ${esc(isbn)} on Open Library…</p>`;
+    try {
+      const r = await api('/lookup/' + encodeURIComponent(isbn));
+      current = r.book;
+      const b = r.book;
+      const meta = [b.format, b.publisher, b.publish_year].filter(Boolean).map(esc).join(' · ');
+      const owned = r.owned_id ? `<p class="note warn">Already in your library. <a href="#/book/${r.owned_id}">Open it</a></p>` :
+        r.same_work_id ? `<p class="note warn">You own a different edition of this book. <a href="#/book/${r.same_work_id}">Open it</a></p>` : '';
+      $('#sheet').innerHTML = `
+        <div class="found">${icon('check', 'sm')}Found on Open Library</div>
+        <div class="row" style="align-items:flex-start;gap:14px">${coverHTML(b, true)}
+          <div class="grow" style="display:flex;flex-direction:column;gap:3px">
+            <h2 style="font:700 21px/1.15 var(--display)">${esc(b.title)}</h2>
+            ${b.subtitle ? `<div class="b-meta" style="white-space:normal">${esc(b.subtitle)}</div>` : ''}
+            <div style="font-size:14px;color:var(--ink-2)">${esc(b.authors.map((a) => a.name).join(', ') || 'Unknown author')}</div>
+            <div style="font-size:12px;color:var(--muted)">${meta}${b.page_count ? ` · ${b.page_count} pages` : ''}</div>
+            <div style="font-size:12px;color:var(--muted)">ISBN ${esc(b.isbn13)}</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:4px"><span class="tag">${esc(b.genre || 'Uncategorized')}</span></div>
+          </div></div>
+        ${owned}
+        <div><div class="label" style="margin-bottom:6px">Add as</div>${statusSeg('st', status)}</div>
+        <div class="row" id="actions"><button type="button" class="btn" id="next">Scan next</button>
+          <button type="button" class="btn primary grow" id="add">${r.owned_id ? 'Add another copy' : 'Add to library'}</button></div>`;
+      $('#add').onclick = async () => {
+        $('#add').disabled = true;
+        try {
+          const res = await api('/add/isbn', { method: 'POST', body: { isbn: b.isbn13, status, via: 'scan', force: !!r.owned_id } });
+          $('#actions').innerHTML = `<span class="grow st finished" style="font-size:14px;margin:0">${icon('check', 'sm')}Added as “${STATUS[status]}”</span>
+            <a class="btn" href="#/book/${res.id}">View</a><button type="button" class="btn primary" id="next">Scan next</button>`;
+          $('#next').onclick = resume;
+        } catch (e) { toast(e.message); $('#add').disabled = false; }
+      };
+      $('#next').onclick = resume;
+    } catch (e) {
+      current = null;
+      $('#sheet').innerHTML = `<p class="note warn">${esc(e.message)}</p>
+        <div class="row"><button type="button" class="btn" id="next">Scan again</button></div>
+        <h2 style="font-size:16px">Add it by hand</h2>${manualForm(/^\d+$/.test(isbn) ? isbn : '', status)}`;
+      $('#next').onclick = resume;
+      genreDatalist();
+      $('#manual').onsubmit = async (ev) => {
+        ev.preventDefault();
+        try { const res = await submitManual(ev.target); location.hash = '#/book/' + res.id; } catch (err) { toast(err.message); }
+      };
+      busy = false; // let them scan again without pressing anything
+      return;
+    }
+  }
+
+  function resume() { busy = false; current = null; $('#isbn').value = ''; idle(); $('#isbn').focus(); }
+
+  function onCode(text) {
+    const digits = String(text).replace(/\D/g, '');
+    if (!/^97[89]\d{10}$/.test(digits)) return; // ignore price add-ons and non-book codes
+    const now = Date.now();
+    if (busy || (digits === lastCode && now - lastAt < 4000)) return;
+    lastCode = digits; lastAt = now;
+    lookup(digits);
+  }
+
+  async function startCamera() {
+    const msg = (t, html) => { const m = $('#camMsg'); if (m) m.innerHTML = html || esc(t); };
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      msg('', 'The camera needs HTTPS (or localhost). Type the ISBN or use a USB scanner below, or open Book Keeper through your HTTPS reverse proxy.');
+      return;
+    }
+    const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+    try {
+      let native = false;
+      if ('BarcodeDetector' in window) {
+        try { native = (await window.BarcodeDetector.getSupportedFormats()).includes('ean_13'); } catch (_) { native = false; }
+      }
+      const video = $('#video');
+      if (native) {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        video.srcObject = stream;
+        await video.play();
+        const det = new window.BarcodeDetector({ formats: ['ean_13'] });
+        const tick = async () => {
+          if (stopped) return;
+          try { if (!busy && video.readyState >= 2) { const codes = await det.detect(video); if (codes[0]) onCode(codes[0].rawValue); } } catch (_) { /* frame not ready */ }
+          timer = setTimeout(tick, 200);
+        };
+        tick();
+      } else {
+        msg('Loading scanner…');
+        await loadScript('/vendor/zxing-browser.min.js');
+        if (stopped) return;
+        const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
+        controls = await reader.decodeFromConstraints(constraints, video, (res) => { if (res) onCode(res.getText()); });
+        if (stopped) controls.stop();
+        stream = video.srcObject;
+      }
+      msg('Point at the ISBN barcode on the back cover');
+      const track = stream && stream.getVideoTracks()[0];
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.torch) {
+        let on = false;
+        $('#torch').hidden = false; $('#torchSpacer').remove();
+        $('#torch').onclick = () => { on = !on; track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); };
+      }
+    } catch (e) {
+      msg('', `Camera unavailable (${esc(e.name || e.message)}). Type the ISBN or use a USB scanner below.<br><button type="button" class="btn" id="retryCam">Try again</button>`);
+      const b = $('#retryCam'); if (b) b.onclick = () => { msg('Starting camera…'); startCamera(); };
+    }
+  }
+
+  app.addEventListener('click', onClick);
+  function onClick(ev) {
+    const s = ev.target.closest('[data-st]');
+    if (s) { status = s.dataset.st; prefs.set('scanStatus', status); $$('[data-st]').forEach((x) => x.setAttribute('aria-pressed', x === s)); }
+  }
+  app.addEventListener('change', onChange);
+  function onChange(ev) { if (ev.target.id === 'auto') { autoAdd = ev.target.checked; prefs.set('autoAdd', autoAdd); } }
+  $('#isbnForm').onsubmit = (ev) => { ev.preventDefault(); busy = false; lookup($('#isbn').value); };
+
+  idle();
+  $('#isbn').focus();
+  startCamera();
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    if (controls) { try { controls.stop(); } catch (_) { /* ignore */ } }
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    app.removeEventListener('click', onClick);
+    app.removeEventListener('change', onChange);
+    document.body.classList.remove('scan');
+  };
+}
+
+/* ---------------- Book detail ---------------- */
+
+async function viewBook(id) {
+  let b;
+  let editing = false;
+  try { b = await api('/books/' + id); } catch (e) {
+    app.innerHTML = `<div class="content"><p class="note warn">${esc(e.message)}</p><a class="btn" href="#/">Back to library</a></div>`;
+    return;
+  }
+  genreDatalist();
+
+  function draw() {
+    const bm = b.bookmark;
+    const meta = [b.genre, b.format, b.publish_year].filter(Boolean).map(esc).join(' · ');
+    const pct = bm && bm.percent != null ? bm.percent : null;
+    const progress = b.status === 'reading' && bm && bm.page != null ? `
+      <div class="card" style="gap:8px">
+        <div class="row between"><span style="font-weight:600">Page ${bm.page}${b.page_count ? ` of ${b.page_count}` : ''}</span>
+          ${pct != null ? `<span style="font:700 20px var(--display);color:var(--amber-ink)">${Math.round(pct)}%</span>` : ''}</div>
+        ${pct != null ? `<div class="bar" style="height:8px;flex:none"><i style="width:${pct}%"></i></div>` : ''}
+        <div class="sub">${b.started_on ? `Started ${esc(fmtDate(b.started_on))}` : ''}${b.page_count ? ` · ${Math.max(0, b.page_count - bm.page)} pages to go` : ''}</div>
+      </div>` : '';
+    const finished = b.status === 'finished' ? `
+      <div class="row" style="padding:14px;border-radius:14px;background:var(--accent);color:#fff">
+        ${icon('check')}<div class="grow"><div style="font-weight:600">Finished ${esc(fmtDate(b.finished_on, true))}</div>
+        <div style="font-size:13px;color:#D1FAE5">${b.started_on ? `${daysBetween(b.started_on, b.finished_on)} days` : ''}${b.page_count ? `${b.started_on ? ' · ' : ''}${b.page_count} pages` : ''}</div></div>
+        <button type="button" class="btn" data-status="reading" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.55)">Read again</button></div>` : '';
+    const current = bm ? `<div class="bm-now">
+        <div class="bm-big">${bm.page != null ? `p. ${bm.page}` : ''}${bm.page != null && bm.chapter ? ' · ' : ''}${bm.chapter ? `Ch. ${esc(bm.chapter)}` : ''}</div>
+        ${bm.note ? `<div style="font-size:14px;color:var(--ink-2)">“${esc(bm.note)}”</div>` : ''}
+        <div class="sub">Saved ${esc(fmtDate(bm.created_at))}, ${esc(fmtTime(bm.created_at))}</div></div>` :
+      `<p class="note">${b.status === 'finished' ? 'Finished — bookmark cleared.' : 'No bookmark yet. Save one when you put the book down.'}</p>`;
+    const form = `<form id="bmForm" style="display:flex;flex-direction:column;gap:10px">
+        <div class="row"><label class="field grow">Page<input class="input" name="page" inputmode="numeric" value="${bm && bm.page != null ? bm.page : ''}" autofocus></label>
+        <label class="field grow">Chapter<input class="input" name="chapter" value="${esc(bm ? bm.chapter || '' : '')}"></label></div>
+        <label class="field">Note (optional)<input class="input" name="note" placeholder="Where you stopped, a thought, a quote…"></label>
+        <div class="row"><button type="button" class="btn" id="cancelBm">Cancel</button><button class="btn amber grow">Save bookmark</button></div></form>`;
+    const hist = (b.history || []).filter((h) => !h.is_current).slice(0, 8);
+
+    app.innerHTML = `
+      <div class="row between" style="background:var(--surface);padding:8px">
+        <a href="#/" class="btn ghost" aria-label="Back to library">${icon('back')}</a>
+        <span style="font-weight:600">Book</span>
+        <button type="button" class="btn ghost danger" id="del" aria-label="Remove from library">${icon('trash')}</button>
+      </div>
+      <div class="row" style="align-items:flex-start;gap:16px;padding:10px 20px 18px;background:var(--surface);border-bottom:1px solid var(--line)">
+        ${coverHTML(b, true)}
+        <div class="grow" style="display:flex;flex-direction:column;gap:4px">
+          <h1 style="font:700 24px/1.1 var(--display);letter-spacing:-0.01em">${esc(b.title)}</h1>
+          ${b.subtitle ? `<div class="sub" style="margin:0">${esc(b.subtitle)}</div>` : ''}
+          <div style="font-size:14px;color:var(--ink-2)">${esc(b.author)}</div>
+          <div style="font-size:12px;color:var(--muted)">${meta}</div>
+          ${b.isbn13 ? `<div style="font-size:12px;color:var(--muted)">ISBN ${esc(b.isbn13)}</div>` : ''}
+          <span class="badge ${b.status}" style="margin-top:4px">${STATUS[b.status]}</span>
+        </div>
+      </div>
+      <div class="content">
+        ${statusSeg('status', b.status)}
+        ${finished}${progress}
+        <div class="card">
+          <div class="row">${icon('mark')}<h2 class="grow" style="font-size:15px">Your bookmark</h2>
+            <a href="#/bookmark/${b.id}" style="min-height:44px;display:flex;align-items:center;font-weight:600;font-size:13px">Bookmark card</a></div>
+          ${editing ? form : current + (b.status !== 'finished' ? '<button type="button" class="btn" id="editBm">Update bookmark</button>' : '')}
+          ${hist.length ? `<div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px">
+            <span class="label">History</span>${hist.map((h) => `<div class="hist"><span>${h.page != null ? `p. ${h.page}` : ''}${h.chapter ? ` · Ch. ${esc(h.chapter)}` : ''}${h.note ? ` — ${esc(h.note)}` : ''}</span><span>${esc(fmtDate(h.created_at))}</span></div>`).join('')}</div>` : ''}
+        </div>
+        <div class="card">
+          <h2 style="font-size:15px">Details</h2>
+          <div class="row"><label class="field grow">Genre<input class="input" id="genre" list="genres" value="${esc(b.genre === 'Uncategorized' ? '' : b.genre)}" placeholder="Uncategorized"></label>
+            <label class="field" style="width:110px">Pages<input class="input" id="pages" inputmode="numeric" value="${b.page_count || ''}"></label></div>
+          <div class="field">Rating<div class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) =>
+            `<button type="button" data-rate="${n}" aria-label="${n} star${n > 1 ? 's' : ''}" aria-pressed="${(b.rating || 0) >= n}">★</button>`).join('')}</div></div>
+          <label class="field">Notes<textarea class="input" id="notes" rows="3">${esc(b.notes || '')}</textarea></label>
+          <div class="sub">Added ${esc(fmtDate(b.acquired_on, true))} via ${esc(b.added_via.replace('_', ' '))}${b.ol_work_key ? ` · <a href="https://openlibrary.org/works/${esc(b.ol_work_key)}" target="_blank" rel="noopener">Open Library ${icon('ext', 'sm')}</a>` : ''}</div>
+        </div>
+        ${b.status !== 'finished' ? `<button type="button" class="btn primary big block" data-status="finished">${icon('check')}Mark as finished</button>` : ''}
+      </div>`;
+
+    const bmForm = $('#bmForm');
+    if (bmForm) {
+      bmForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = Object.fromEntries(new FormData(bmForm));
+        const page = fd.page.trim() ? parseInt(fd.page, 10) : null;
+        if (fd.page.trim() && (Number.isNaN(page) || page < 0)) return toast('Page must be a number');
+        try {
+          b = await api(`/books/${b.id}/bookmarks`, { method: 'POST', body: { page, chapter: fd.chapter, note: fd.note } });
+          editing = false; draw(); toast('Bookmark saved');
+        } catch (e) { toast(e.message); }
+      };
+      $('#cancelBm').onclick = () => { editing = false; draw(); };
+    }
+    const eb = $('#editBm'); if (eb) eb.onclick = () => { editing = true; draw(); };
+    $('#del').onclick = async () => {
+      if (!confirm(`Remove “${b.title}” from your library? Its bookmarks go too.`)) return;
+      try { await api('/books/' + b.id, { method: 'DELETE' }); toast('Removed'); location.hash = '#/'; } catch (e) { toast(e.message); }
+    };
+    $('#genre').onchange = (e) => patch({ genre: e.target.value });
+    $('#pages').onchange = (e) => { const n = parseInt(e.target.value, 10); if (n > 0) patch({ page_count: n }); };
+    $('#notes').onchange = (e) => patch({ notes: e.target.value }, 'Notes saved');
+  }
+
+  async function patch(body, msg) {
+    try { b = await api('/books/' + b.id, { method: 'PATCH', body }); draw(); if (msg) toast(msg); } catch (e) { toast(e.message); }
+  }
+
+  app.addEventListener('click', onClick);
+  function onClick(ev) {
+    const s = ev.target.closest('[data-status]'), r = ev.target.closest('[data-rate]');
+    if (s && s.dataset.status !== b.status) patch({ status: s.dataset.status }, s.dataset.status === 'finished' ? 'Marked as finished' : `Moved to ${STATUS[s.dataset.status]}`);
+    if (r) { const n = +r.dataset.rate; patch({ rating: b.rating === n ? 0 : n }); }
+  }
+  draw();
+  return () => app.removeEventListener('click', onClick);
+}
+
+/* ---------------- Bookmark card ---------------- */
+
+const BM_COLORS = ['#1E3140', '#3B2A1E', '#23392B', '#3A2540'];
+
+async function viewBookmark(id) {
+  let b;
+  try { b = await api('/books/' + id); } catch (e) {
+    app.innerHTML = `<div class="content"><p class="note warn">${esc(e.message)}</p></div>`; return;
+  }
+  let color = prefs.get('bmColor', BM_COLORS[0]);
+  const bm = b.bookmark || (b.history || [])[0] || null;
+  const link = `${location.origin}/#/book/${b.id}`;
+  let qrSvg = '';
+  try { const q = window.qrcode(0, 'M'); q.addData(link); q.make(); qrSvg = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch (_) { qrSvg = ''; }
+  const pct = bm && bm.percent != null ? bm.percent : null;
+  const d = bm ? parseDate(bm.created_at) : null;
+  const when = d ? d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+
+  function draw() {
+    app.innerHTML = `
+      <div class="row between no-print" style="background:var(--surface);padding:8px">
+        <a href="#/book/${b.id}" class="btn ghost" aria-label="Back to book">${icon('back')}</a>
+        <span style="font-weight:600">Bookmark card</span>
+        <button type="button" class="btn ghost" id="print" aria-label="Print bookmark">${icon('print')}</button>
+      </div>
+      <div class="bm-wrap">
+        <div class="swatches no-print" role="group" aria-label="Bookmark colour">${BM_COLORS.map((c) =>
+          `<button type="button" data-c="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${c === color}"></button>`).join('')}</div>
+        <article class="bookmark" style="background:${color}">
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="hole" aria-hidden="true"></div>
+            <div class="brand">${icon('mark', 'sm')}Book Keeper</div>
+            <div><h1>${esc(b.title)}</h1><p class="by">${esc(b.author)}</p></div>
+          </div>
+          <div class="mid">
+            <span class="lbl">${bm && bm.page != null ? 'Left off at page' : bm ? 'Left off at' : 'Not started yet'}</span>
+            <div class="pg">${bm && bm.page != null ? bm.page : bm && bm.chapter ? 'Ch. ' + esc(bm.chapter) : '—'}</div>
+            <div class="of">${[b.page_count && bm && bm.page != null ? `of ${b.page_count}` : '', bm && bm.chapter && bm.page != null ? `Chapter ${esc(bm.chapter)}` : ''].filter(Boolean).join(' · ')}</div>
+            ${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div><div class="pct">${Math.round(pct)}% read${b.page_count ? ` · ${Math.max(0, b.page_count - bm.page)} pages to go` : ''}</div>` : ''}
+          </div>
+          ${bm && bm.note ? `<p class="quote">“${esc(bm.note)}”</p>` : '<span></span>'}
+          <div style="display:flex;flex-direction:column;gap:16px">
+            ${bm ? `<div class="saved">Saved ${esc(when)}<br>${esc(fmtTime(bm.created_at))}</div>` : ''}
+            <div class="row" style="gap:14px"><div class="qr" role="img" aria-label="QR code linking to this book">${qrSvg}</div>
+              <div style="font-size:13px;line-height:1.4;color:#E5E7EB">Scan to open this book in Book Keeper and resume.</div></div>
+          </div>
+        </article>
+        <p class="sub no-print" style="text-align:center;max-width:320px">Print it (2 × 6 in) or screenshot it. The QR code opens this book on your Book Keeper server.</p>
+      </div>`;
+    $('#print').onclick = () => window.print();
+  }
+  app.addEventListener('click', onClick);
+  function onClick(ev) { const c = ev.target.closest('[data-c]'); if (c) { color = c.dataset.c; prefs.set('bmColor', color); draw(); } }
+  draw();
+  return () => app.removeEventListener('click', onClick);
+}
+
+/* ---------------- Import ---------------- */
+
+async function viewImport() {
+  let tab = prefs.get('importTab', 'search');
+  let status = prefs.get('importStatus', 'to_read');
+  const TABS = [['search', 'Search'], ['log', 'Reading log'], ['list', 'ISBN list'], ['manual', 'By hand']];
+
+  app.innerHTML = `
+    <header class="top">
+      <div><h1 class="title">Import</h1><p class="sub">Pull book details from Open Library</p></div>
+      <div class="seg" style="padding:4px;border-radius:12px;background:var(--bg)" id="tabs"></div>
+    </header>
+    <div class="content" id="panel"></div>
+    <div class="content" style="padding-top:0"><div class="card" style="flex-direction:row;align-items:center">
+      <div class="grow"><h2 style="font-size:15px">Backup</h2><div class="sub">Download your whole library as a spreadsheet.</div></div>
+      <a class="btn" href="/api/export.csv" download>Export CSV</a></div></div>`;
+
+  function drawTabs() {
+    $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill" data-tab="${id}" aria-pressed="${tab === id}" style="border:0;${tab === id ? 'background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.1);color:var(--ink)' : 'background:transparent'}">${l}</button>`).join('');
+  }
+  const addAs = () => `<div><div class="label" style="margin-bottom:6px">Add as</div>${statusSeg('ist', status)}</div>`;
+
+  function drawPanel() {
+    const p = $('#panel');
+    if (tab === 'search') {
+      p.innerHTML = `<form id="sForm" class="row"><label class="search grow" style="background:var(--surface);border-color:var(--line-2);height:48px">${icon('search', 'sm')}<span class="sr">Search Open Library</span>
+          <input type="search" name="q" placeholder="Title, author or ISBN" value="${esc(prefs.get('lastSearch', ''))}" autocomplete="off"></label>
+          <button class="btn primary">Search</button></form>${addAs()}<div id="results" style="display:flex;flex-direction:column;gap:10px"></div>`;
+      $('#sForm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const q = ev.target.q.value.trim();
+        if (q.length < 2) return;
+        prefs.set('lastSearch', q);
+        const out = $('#results');
+        out.innerHTML = '<p class="empty"><span class="spin"></span></p>';
+        try {
+          const res = await api('/search?q=' + encodeURIComponent(q));
+          out.innerHTML = `<p class="sub" style="margin:0">${res.length} result${res.length === 1 ? '' : 's'}</p>` + res.map((r, i) => `
+            <div class="book-row">${coverHTML(r)}<div class="grow" style="display:flex;flex-direction:column;gap:3px">
+              <div class="b-title" style="white-space:normal">${esc(r.title)}</div>
+              <div class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${r.first_publish_year}` : ''}</div></div>
+              ${r.owned_id ? `<a class="st finished" href="#/book/${r.owned_id}" style="margin:0">${icon('check', 'sm')}In library</a>` :
+                `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`).join('');
+          out.onclick = async (e) => {
+            const btn = e.target.closest('[data-add]');
+            if (!btn) return;
+            const r = res[+btn.dataset.add];
+            btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+            try {
+              const a = await api('/add/work', { method: 'POST', body: { ol_work_key: r.ol_work_key, isbn13: r.isbn13, status } });
+              btn.outerHTML = `<a class="st finished" href="#/book/${a.id}" style="margin:0">${icon('check', 'sm')}${a.duplicate ? 'In library' : 'Added'}</a>`;
+            } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Add'; }
+          };
+        } catch (e) { out.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
+      };
+    } else if (tab === 'log') {
+      p.innerHTML = `<form id="lForm" class="card">
+          <div><h2 style="font-size:16px">Import your Open Library reading log</h2><p class="sub">Your reading log must be public on openlibrary.org (Settings › Privacy).</p></div>
+          <label class="field">Open Library username<input class="input" name="username" value="${esc(prefs.get('olUser', ''))}" required autocapitalize="off" autocomplete="off"></label>
+          <div style="display:flex;flex-direction:column"><span class="field">Shelves to import</span>
+            ${[['want-to-read', 'Want to Read', 'To read'], ['currently-reading', 'Currently Reading', 'Reading'], ['already-read', 'Already Read', 'Finished']].map(([v, l, m]) =>
+              `<label class="row" style="min-height:44px"><input type="checkbox" name="shelf" value="${v}" checked style="width:20px;height:20px;accent-color:var(--accent)">${l}<span class="sub" style="margin-left:auto">→ ${m}</span></label>`).join('')}
+          </div>
+          <button class="btn primary big">Import</button>
+          <p class="sub" style="margin:0">Books you already own are skipped. Large logs can take a minute.</p>
+          <div id="lOut"></div></form>`;
+      $('#lForm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const f = ev.target;
+        const shelves = $$('input[name=shelf]:checked', f).map((x) => x.value);
+        if (!shelves.length) return toast('Pick at least one shelf');
+        prefs.set('olUser', f.username.value.trim());
+        const btn = $('button', f); btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Importing…';
+        try {
+          const s = await api('/import/reading-log', { method: 'POST', body: { username: f.username.value.trim(), shelves } });
+          $('#lOut').innerHTML = `<p class="note ok">Added ${s.added} book${s.added === 1 ? '' : 's'} · skipped ${s.skipped} already owned${s.failed ? ` · ${s.failed} failed` : ''}.</p>
+            <a class="btn" href="#/">Go to library</a>`;
+        } catch (e) { $('#lOut').innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
+        btn.disabled = false; btn.textContent = 'Import';
+      };
+    } else if (tab === 'list') {
+      p.innerHTML = `<form id="iForm" class="card">
+          <div><h2 style="font-size:16px">Paste a list of ISBNs</h2><p class="sub">One per line (or comma-separated), ISBN-10 or ISBN-13. Each one is looked up on Open Library.</p></div>
+          <label class="field"><span class="sr">ISBN list</span><textarea class="input" name="isbns" rows="7" style="font-family:var(--mono);font-size:14px" placeholder="9780441172719&#10;0553418025"></textarea></label>
+          ${addAs()}
+          <button class="btn primary big">Look up all</button><div id="iOut"></div></form>`;
+      $('#iForm').onsubmit = async (ev) => {
+        ev.preventDefault();
+        const btn = $('button.primary', ev.target); btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Looking up…';
+        try {
+          const r = await api('/import/isbns', { method: 'POST', body: { isbns: ev.target.isbns.value, status } });
+          const c = r.counts;
+          const misses = r.results.filter((x) => x.result === 'not_found' || x.result === 'invalid');
+          $('#iOut').innerHTML = `<p class="note ok">Added ${c.added} · already owned ${c.duplicate} · not found ${c.not_found} · invalid ${c.invalid}</p>` +
+            (misses.length ? `<table class="res"><tbody>${misses.map((m) => `<tr><td style="font-family:var(--mono)">${esc(m.input)}</td><td>${esc(m.detail)}</td></tr>`).join('')}</tbody></table>` : '');
+        } catch (e) { $('#iOut').innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
+        btn.disabled = false; btn.textContent = 'Look up all';
+      };
+    } else {
+      p.innerHTML = `<div class="card"><div><h2 style="font-size:16px">Add a book by hand</h2><p class="sub">For books Open Library doesn't have.</p></div>${addAs()}${manualForm('', status)}</div>`;
+      genreDatalist();
+      $('#manual').onsubmit = async (ev) => {
+        ev.preventDefault();
+        ev.target.status.value = status;
+        try { const r = await submitManual(ev.target); location.hash = '#/book/' + r.id; } catch (e) { toast(e.message); }
+      };
+    }
+  }
+
+  app.addEventListener('click', onClick);
+  function onClick(ev) {
+    const t = ev.target.closest('[data-tab]'), s = ev.target.closest('[data-ist]');
+    if (t) { tab = t.dataset.tab; prefs.set('importTab', tab); drawTabs(); drawPanel(); }
+    if (s) { status = s.dataset.ist; prefs.set('importStatus', status); $$('[data-ist]').forEach((x) => x.setAttribute('aria-pressed', x === s)); }
+  }
+  drawTabs(); drawPanel();
+  return () => app.removeEventListener('click', onClick);
+}
+
+/* ---------------- Router ---------------- */
+
+const ROUTES = [
+  [/^#?\/?$/, viewLibrary, 'library'],
+  [/^#\/scan$/, viewScan, 'scan'],
+  [/^#\/import$/, viewImport, 'import'],
+  [/^#\/book\/(\d+)$/, viewBook, 'library'],
+  [/^#\/bookmark\/(\d+)$/, viewBookmark, 'library'],
+];
+let cleanup = null;
+let renderSeq = 0;
+
+async function render() {
+  const seq = ++renderSeq;
+  if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; }
+  const hash = location.hash || '#/';
+  const [, view, nav] = ROUTES.find(([re]) => re.test(hash)) || ROUTES[0];
+  const args = (hash.match(ROUTES.find(([re]) => re.test(hash))?.[0] || /$^/) || []).slice(1);
+  $$('.nav a').forEach((a) => (a.dataset.nav === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  window.scrollTo(0, 0);
+  const c = await view(...args);
+  if (seq !== renderSeq) { if (typeof c === 'function') c(); return; }
+  cleanup = typeof c === 'function' ? c : null;
+}
+
+window.addEventListener('hashchange', render);
+render();

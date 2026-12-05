@@ -1,0 +1,97 @@
+# Book Keeper
+
+A self-hosted tracker for the books you own and read. Scan a barcode, and the
+book's details come from [Open Library](https://openlibrary.org). Mark books
+finished, save a bookmark where you stopped, and sort your shelf by title,
+author, genre, date added or date finished.
+
+- **Scan** with your phone camera, a USB/Bluetooth barcode scanner, or by typing an ISBN
+- **Import** by searching Open Library, from your public Open Library reading log, or by pasting a list of ISBNs
+- **Bookmarks** with page, chapter and a note; history is kept, and each one has a printable 2 × 6 in bookmark card with a QR code back to the book
+- **Mark finished** records the date and clears the bookmark
+- **Backup**: one SQLite file, plus CSV export from the Import tab
+
+## Run on Unraid (or any Docker host)
+
+```bash
+# copy this folder to the server, then:
+docker compose up -d --build
+```
+
+Open `http://<server>:8080`. Data lives in `/mnt/user/appdata/bookkeeper/bookkeeper.db`
+(change the volume in `docker-compose.yml` for other hosts, and remove `user: "99:100"` if you're not on Unraid).
+
+### The camera needs HTTPS
+
+Browsers only allow camera access on HTTPS (or `localhost`). Over plain
+`http://192.168…` the scan page still works with a USB/Bluetooth scanner or typed ISBNs,
+but the camera won't start. For camera scanning, put Book Keeper behind your reverse
+proxy (Nginx Proxy Manager, SWAG, Caddy, Traefik…) with a certificate, e.g.
+`https://books.yourdomain`. The bookmark QR codes use whatever address you opened the app on,
+so print them from the HTTPS address.
+
+Camera scanning uses the browser's built-in barcode detector where it exists (Chrome on
+Android) and falls back to the bundled ZXing library elsewhere (iPhone Safari, Firefox).
+
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BOOKKEEPER_DB` | `/data/bookkeeper.db` | Database path |
+| `TZ` | container default | Used for "finished on" dates and bookmark times |
+| `OL_CONTACT` | empty | Email added to the User-Agent sent to Open Library, as they ask of API users |
+
+## Run without Docker
+
+```bash
+pip install -r requirements.txt
+BOOKKEEPER_DB=./bookkeeper.db uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+## How it fits together
+
+```
+app/
+  main.py         FastAPI routes (/api/...) and the static front end
+  db.py           SQLite schema and queries
+  openlibrary.py  ISBN lookup, search, reading-log import, genre mapping
+  static/         index.html, app.js, styles.css (no build step), vendored ZXing + QR libraries
+tests/            pytest suite with Open Library mocked
+```
+
+**Tables:** `books` (one per edition) · `authors` + `book_authors` · `genres` + `book_genres` ·
+`library` (your copies: status, dates, rating, notes) · `bookmarks` (history, one `is_current`) ·
+`import_jobs` (log of every scan/import).
+
+**Genres** are picked from Open Library's subject list ("Science fiction", "Fantasy", "Memoir"…,
+see `GENRE_RULES` in `openlibrary.py`). Change any book's genre on its page.
+
+**Duplicates** are caught by ISBN, Open Library edition/work, or title + author, so re-running an
+import is safe. Scanning a book you own warns you and offers "Add another copy".
+
+**Reading-log imports** need your Open Library reading log set to public. Books on
+"Already Read" keep the date you logged them as their finished date.
+
+### Main API routes
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/books?status=&sort=title\|author\|genre\|added\|finished&dir=&q=` | List |
+| GET / PATCH / DELETE | `/api/books/{id}` | Detail, update status/genre/rating/notes/pages, remove |
+| POST | `/api/books/{id}/bookmarks` | Save bookmark `{page, chapter, note}` |
+| GET | `/api/lookup/{isbn}` | Preview from Open Library |
+| POST | `/api/add/isbn`, `/api/add/work`, `/api/add/manual` | Add |
+| GET | `/api/search?q=` | Search Open Library |
+| POST | `/api/import/reading-log`, `/api/import/isbns` | Bulk import |
+| GET | `/api/export.csv` | Backup |
+
+## Tests
+
+```bash
+pip install pytest && python -m pytest -q
+```
+
+## Licences
+
+Vendored: `@zxing/browser` (MIT) and `qrcode-generator` by Kazuhiko Arase (MIT); see `app/static/vendor/`.
+Book data and covers: Open Library (Internet Archive).

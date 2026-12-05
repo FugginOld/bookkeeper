@@ -406,7 +406,7 @@ async function viewBook(id) {
         <div class="sub">${b.started_on ? `Started ${esc(fmtDate(b.started_on))}` : ''}${b.page_count ? ` · ${Math.max(0, b.page_count - bm.page)} pages to go` : ''}</div>
       </div>` : '';
     const finished = b.status === 'finished' ? `
-      <div class="row" style="padding:14px;border-radius:14px;background:var(--accent);color:#fff">
+      <div class="row" style="padding:14px;border-radius:14px;background:var(--accent-fill);color:#fff">
         ${icon('check')}<div class="grow"><div style="font-weight:600">Finished ${esc(fmtDate(b.finished_on, true))}</div>
         <div style="font-size:13px;color:#D1FAE5">${b.started_on ? `${daysBetween(b.started_on, b.finished_on)} days` : ''}${b.page_count ? `${b.started_on ? ' · ' : ''}${b.page_count} pages` : ''}</div></div>
         <button type="button" class="btn" data-status="reading" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.55)">Read again</button></div>` : '';
@@ -574,7 +574,7 @@ async function viewImport() {
       <a class="btn" href="/api/export.csv" download>Export CSV</a></div></div>`;
 
   function drawTabs() {
-    $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill" data-tab="${id}" aria-pressed="${tab === id}" style="border:0;${tab === id ? 'background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.1);color:var(--ink)' : 'background:transparent'}">${l}</button>`).join('');
+    $('#tabs').innerHTML = TABS.map(([id, l]) => `<button type="button" class="pill" data-tab="${id}" aria-pressed="${tab === id}" style="border:0;${tab === id ? 'background:var(--raised);box-shadow:0 1px 2px rgba(0,0,0,.1);color:var(--ink)' : 'background:transparent'}">${l}</button>`).join('');
   }
   const addAs = () => `<div><div class="label" style="margin-bottom:6px">Add as</div>${statusSeg('ist', status)}</div>`;
 

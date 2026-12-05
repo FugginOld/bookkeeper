@@ -115,7 +115,7 @@ textarea.input { height: auto; padding: 10px 12px; line-height: 1.45; resize: ve
 .finder b:nth-child(3) { left: 0; bottom: 0; border-left-width: 4px; border-bottom-width: 4px; border-bottom-left-radius: 10px; }
 .finder b:nth-child(4) { right: 0; bottom: 0; border-right-width: 4px; border-bottom-width: 4px; border-bottom-right-radius: 10px; }
 .cam-msg { position: absolute; left: 16px; right: 16px; bottom: 14px; text-align: center; font-size: 14px; color: #D1D5DB; }
-.cam-msg .btn { margin-top: 8px; }
+.cam-msg .btn { margin-top: 8px; background: #fff; border-color: #D1D5DB; color: #111827; }
 .scan-form { display: flex; gap: 8px; padding: 14px 16px; }
 .scan-form .input { background: #0B0F14; border-color: #374151; color: #F9FAFB; }
 .scan-form .btn { white-space: nowrap; background: #1F2937; border-color: #374151; color: #F9FAFB; }

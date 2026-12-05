@@ -8,13 +8,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import db, users
-from .openlibrary import SHELVES, ISBNError, OpenLibrary, normalize_isbn
+from .openlibrary import SHELVES, ISBNError, OpenLibrary, normalize_isbn, pick_edition
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -310,15 +310,20 @@ async def add_isbn(request: Request, body: AddISBN):
 async def add_work(request: Request, body: AddWork):
     status = _status(body.status)
     c = conn(request)
-    if body.isbn13:
-        try:
-            return await add_isbn(request, AddISBN(isbn=body.isbn13, status=status, via="search", force=body.force))
-        except HTTPException as e:
-            if e.status_code != 404:
-                raise
     bid, owned = _existing(c, None, None, body.ol_work_key)
     if owned and not body.force:
         return {"id": owned, "duplicate": True}
+    try:
+        wanted = normalize_isbn(body.isbn13) if body.isbn13 else None
+    except ISBNError:
+        wanted = None
+    isbn13 = pick_edition(await ol(request).editions(body.ol_work_key), wanted)  # never a not-physical one
+    if isbn13:
+        try:
+            return await add_isbn(request, AddISBN(isbn=isbn13, status=status, via="search", force=body.force))
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
     if not bid:
         meta = await ol(request).work(body.ol_work_key)
         if not meta:
@@ -353,16 +358,16 @@ def add_manual(request: Request, body: AddManual):
 
 
 @app.get("/api/search")
-async def search(request: Request, q: str):
+async def search(request: Request, q: str, page: int = Query(1, ge=1)):
     q = q.strip()
     if len(q) < 2:
-        return []
-    results = await ol(request).search(q)
+        return {"total": 0, "results": []}
+    found = await ol(request).search(q, page)
     c = conn(request)
-    for r in results:
+    for r in found["results"]:
         _, owned = _existing(c, r["isbn13"], None, r["ol_work_key"])
         r["owned_id"] = owned
-    return results
+    return found
 
 
 # ---------- bulk imports ----------

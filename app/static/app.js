@@ -655,32 +655,55 @@ async function viewImport() {
       p.innerHTML = `<form id="sForm" class="row"><label class="search grow" style="background:var(--surface);border-color:var(--line-2);height:48px">${icon('search', 'sm')}<span class="sr">Search Open Library</span>
           <input type="search" name="q" placeholder="Title, author or ISBN" value="${esc(prefs.get('lastSearch', ''))}" autocomplete="off"></label>
           <button class="btn primary">Search</button></form>${addAs()}<div id="results" style="display:flex;flex-direction:column;gap:10px"></div>`;
+      let search = 0; // a reply to an older search must not land in a newer one
       $('#sForm').onsubmit = async (ev) => {
         ev.preventDefault();
         const q = ev.target.q.value.trim();
         if (q.length < 2) return;
         prefs.set('lastSearch', q);
+        const run = ++search;
+        const digits = q.replace(/[\s-]/g, '');
+        const typedIsbn = /^(\d{9}[\dXx]|\d{13})$/.test(digits) ? digits : null;
         const out = $('#results');
+        const res = [];
+        let page = 0;
         out.innerHTML = '<p class="empty"><span class="spin"></span></p>';
-        try {
-          const res = await api('/search?q=' + encodeURIComponent(q));
-          out.innerHTML = `<p class="sub" style="margin:0">${res.length} result${res.length === 1 ? '' : 's'}</p>` + res.map((r, i) => `
+        const row = (r, i) => `
             <div class="book-row">${coverHTML(r)}<div class="grow" style="display:flex;flex-direction:column;gap:3px">
               <div class="b-title" style="white-space:normal">${esc(r.title)}</div>
               <div class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${r.first_publish_year}` : ''}</div></div>
               ${r.owned_id ? `<a class="st finished" href="#/book/${r.owned_id}" style="margin:0">${icon('check', 'sm')}In library</a>` :
-                `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`).join('');
-          out.onclick = async (e) => {
-            const btn = e.target.closest('[data-add]');
-            if (!btn) return;
-            const r = res[+btn.dataset.add];
-            btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
-            try {
-              const a = await api('/add/work', { method: 'POST', body: { ol_work_key: r.ol_work_key, isbn13: r.isbn13, status } });
-              btn.outerHTML = `<a class="st finished" href="#/book/${a.id}" style="margin:0">${icon('check', 'sm')}${a.duplicate ? 'In library' : 'Added'}</a>`;
-            } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Add'; }
-          };
-        } catch (e) { out.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
+                `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`;
+        const load = async () => {
+          const found = await api(`/search?q=${encodeURIComponent(q)}&page=${page + 1}`);
+          if (run !== search) return;
+          if (!page) {
+            out.innerHTML = '<p class="sub" style="margin:0" id="count"></p><div id="rows" style="display:flex;flex-direction:column;gap:10px"></div><button type="button" class="btn block" id="more">Show more</button>';
+          }
+          page += 1;
+          $('#rows').insertAdjacentHTML('beforeend', found.results.map((r, i) => row(r, res.length + i)).join(''));
+          res.push(...found.results);
+          $('#count').textContent = found.total ? `Showing ${res.length} of ${found.total}` : '0 results';
+          $('#more').hidden = page * 20 >= found.total;
+        };
+        out.onclick = async (e) => {
+          if (e.target.closest('#more')) {
+            const more = $('#more');
+            more.disabled = true; more.innerHTML = '<span class="spin"></span>';
+            try { await load(); } catch (err) { toast(err.message); }
+            more.disabled = false; more.textContent = 'Show more';
+            return;
+          }
+          const btn = e.target.closest('[data-add]');
+          if (!btn) return;
+          const r = res[+btn.dataset.add];
+          btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+          try {
+            const a = await api('/add/work', { method: 'POST', body: { ol_work_key: r.ol_work_key, isbn13: typedIsbn, status } });
+            btn.outerHTML = `<a class="st finished" href="#/book/${a.id}" style="margin:0">${icon('check', 'sm')}${a.duplicate ? 'In library' : 'Added'}</a>`;
+          } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Add'; }
+        };
+        try { await load(); } catch (e) { if (run === search) out.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
       };
     } else if (tab === 'log') {
       p.innerHTML = `<form id="lForm" class="card">

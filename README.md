@@ -95,6 +95,9 @@ see `GENRE_RULES` in `openlibrary.py`). Change any book's genre on its page.
 **Duplicates** are caught by ISBN, Open Library edition/work, or title + author, so re-running an
 import is safe. Scanning a book you own warns you and offers "Add another copy".
 
+**Search adds print editions.** Audiobook and e-book editions are skipped, going by Open Library's
+format labels; an edition with no label counts as print, so one can occasionally slip through.
+
 **Reading-log imports** need your Open Library reading log set to public. Books on
 "Already Read" keep the date you logged them as their finished date.
 
@@ -111,7 +114,7 @@ All `/api/` routes except `/api/health` and `/api/login` need a sign-in.
 | POST | `/api/books/{id}/bookmarks` | Save bookmark `{page, chapter, note}` |
 | GET | `/api/lookup/{isbn}` | Preview from Open Library |
 | POST | `/api/add/isbn`, `/api/add/work`, `/api/add/manual` | Add |
-| GET | `/api/search?q=` | Search Open Library |
+| GET | `/api/search?q=&page=` | Search Open Library, 20 books per page: `{total, results}` |
 | POST | `/api/import/reading-log`, `/api/import/isbns` | Bulk import |
 | GET | `/api/export.csv` | Backup |
 

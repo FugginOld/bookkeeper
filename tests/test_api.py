@@ -43,6 +43,8 @@ def handler(request: httpx.Request) -> httpx.Response:
     routes = {
         f"/isbn/{MARTIAN}.json": EDITION,
         "/works/OL17091839W.json": WORK,
+        "/works/OL17091839W/editions.json": {"entries": [
+            {"isbn_13": ["9780804139021"], "physical_format": "Audio CD", "publish_date": "2014"}, EDITION]},
         "/works/OL893415W.json": {"title": "Dune", "subjects": ["Science fiction", "Dune (Imaginary place)"]},
         "/authors/OL7234434A.json": {"name": "Andy Weir"},
         "/search.json": {"numFound": 1, "docs": [{
@@ -149,11 +151,11 @@ def test_bookmarks_finish_and_sort(client):
 
 
 def test_search_and_add_work(client):
-    res = client.get("/api/search", params={"q": "andy weir"}).json()
+    res = client.get("/api/search", params={"q": "andy weir"}).json()["results"]
     assert res[0]["isbn13"] == MARTIAN and res[0]["owned_id"] is None
     r = client.post("/api/add/work", json={"ol_work_key": "OL17091839W", "isbn13": MARTIAN}).json()
     assert r["duplicate"] is False
-    assert client.get("/api/search", params={"q": "andy weir"}).json()[0]["owned_id"] == r["id"]
+    assert client.get("/api/search", params={"q": "andy weir"}).json()["results"][0]["owned_id"] == r["id"]
 
 
 def test_reading_log_import(client):
@@ -201,7 +203,7 @@ def test_libraries_are_separate(client):
     assert sam.get("/api/genres").json() == []
     assert "The Martian" not in sam.get("/api/export.csv").text
     assert sam.get(f"/api/lookup/{MARTIAN}").json()["owned_id"] is None
-    assert sam.get("/api/search", params={"q": "martian"}).json()[0]["owned_id"] is None
+    assert sam.get("/api/search", params={"q": "martian"}).json()["results"][0]["owned_id"] is None
     assert sam.get(f"/api/books/{mine}").status_code == 404
     assert sam.patch(f"/api/books/{mine}", json={"notes": "x"}).status_code == 404
     assert sam.post(f"/api/books/{mine}/bookmarks", json={"page": 5}).status_code == 404
@@ -310,3 +312,23 @@ def test_front_end_files_are_rechecked_after_an_upgrade(client):
     again = client.get("/app.js", headers={"If-None-Match": etag})
     assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
     assert client.get("/api/books").headers["cache-control"] == "no-store"
+
+
+def test_add_from_search_saves_a_print_edition(client):
+    page = client.get("/api/search", params={"q": "martian"}).json()
+    assert page["total"] == 1 and len(page["results"]) == 1
+    r = client.post("/api/add/work", json={"ol_work_key": "OL17091839W", "isbn13": "9780804139021"}).json()
+    b = client.get(f"/api/books/{r['id']}").json()
+    assert (b["isbn13"], b["format"]) == (MARTIAN, "Paperback")
+
+
+def test_add_from_search_does_not_add_a_second_edition(client):
+    first = client.post("/api/add/isbn", json={"isbn": MARTIAN}).json()["id"]
+    again = client.post("/api/add/work", json={"ol_work_key": "OL17091839W"}).json()
+    assert again == {"id": first, "duplicate": True}
+    assert client.get("/api/stats").json()["total"] == 1
+
+
+def test_search_page_must_be_positive(client):
+    assert client.get("/api/search", params={"q": "martian", "page": 0}).status_code == 422
+    assert client.get("/api/search", params={"q": "m"}).json() == {"total": 0, "results": []}

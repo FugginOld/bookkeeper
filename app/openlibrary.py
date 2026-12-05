@@ -49,6 +49,13 @@ GENRE_RULES = [
 ]
 
 
+# Open Library format labels are free text. No label counts as physical: many real books have none.
+NOT_PHYSICAL = re.compile(
+    r"\b(audio\w*|e[- ]?audio\w*|cassettes?|mp3|cds?|cd-rom|compact dis[ck]s?|sound recording|audible|playaway|"
+    r"daisy|dvd|e[- ]?books?|epub|kindle|electronic|digital|online|micro(form|film|fiche)s?)\b", re.I)
+PRINT_LABEL = re.compile(r"paper ?back|hard ?cover|hard ?back|soft ?cover|binding|pocket|board book|turtleback", re.I)
+
+
 class ISBNError(ValueError):
     pass
 
@@ -85,6 +92,42 @@ def isbn13_to_10(isbn13: str) -> str | None:
     total = sum((10 - i) * int(c) for i, c in enumerate(core))
     check = (11 - total % 11) % 11
     return core + ("X" if check == 10 else str(check))
+
+
+def is_physical(label: str | None) -> bool:
+    return not NOT_PHYSICAL.search(label or "")
+
+
+def _isbn13s(edition: dict) -> list[str]:
+    found = []
+    for raw in (edition.get("isbn_13") or []) + (edition.get("isbn_10") or []):
+        try:
+            found.append(normalize_isbn(raw))
+        except ISBNError:
+            pass
+    return found
+
+
+def pick_edition(entries: list[dict], wanted: str | None = None) -> str | None:
+    """ISBN-13 of the physical edition to add: `wanted` if it is one, else the best of them."""
+    physical = [(e, _isbn13s(e)) for e in entries if is_physical(e.get("physical_format"))]
+    physical = [(e, isbns) for e, isbns in physical if isbns]
+    if any(wanted in isbns for _, isbns in physical):
+        return wanted
+
+    def rank(item):
+        e, isbns = item
+        languages = [_key(lang.get("key")) for lang in e.get("languages") or []]
+        return (
+            0 if "eng" in languages else 1 if not languages else 2,
+            # Open Library tags some foreign editions "eng"; the ISBN group says where it was registered
+            0 if isbns[0].startswith(("9780", "9781", "9798")) else 1,
+            0 if PRINT_LABEL.search(e.get("physical_format") or "") else 1,
+            0 if any(isinstance(c, int) and c > 0 for c in e.get("covers") or []) else 1,
+            -(_year(e.get("publish_date")) or 0),
+        )
+
+    return min(physical, key=rank)[1][0] if physical else None
 
 
 def pick_genre(subjects) -> str | None:
@@ -183,17 +226,38 @@ class OpenLibrary:
             "subjects": [str(s) for s in subjects[:8]],
         }
 
-    async def search(self, q: str, limit: int = 20) -> list[dict]:
+    async def editions(self, work_key: str) -> list[dict]:
+        data = await self._get(f"/works/{work_key}/editions.json", {"limit": 1000})
+        return (data or {}).get("entries") or []
+
+    async def _no_physical_edition(self, doc: dict) -> bool:
+        labels = doc.get("format") or []
+        if not labels or any(is_physical(f) for f in labels):
+            return False
+        # the search result only lists labels, so unlabelled editions have to be looked for
+        try:
+            entries = await self.editions(_key(doc.get("key")))
+        except httpx.HTTPError:
+            return False
+        return bool(entries) and not any(is_physical(e.get("physical_format")) for e in entries)
+
+    async def search(self, q: str, page: int = 1, limit: int = 20) -> dict:
+        """One page of works: {"total": Open Library's count, "results": [...]}."""
         data = await self._get(
             "/search.json",
             {
                 "q": q,
+                "page": page,
                 "limit": limit,
-                "fields": "key,title,author_name,author_key,first_publish_year,isbn,cover_i,cover_edition_key,subject",
+                "fields": "key,title,author_name,author_key,first_publish_year,isbn,cover_i,cover_edition_key,subject,format",
             },
         ) or {}
+        docs = data.get("docs") or []
+        hidden = await asyncio.gather(*(self._no_physical_edition(d) for d in docs))
         out = []
-        for d in data.get("docs") or []:
+        for d, hide in zip(docs, hidden):
+            if hide:
+                continue
             isbns = [i for i in (d.get("isbn") or []) if len(i) == 13 and i.startswith(("978", "979"))]
             names = d.get("author_name") or []
             keys = d.get("author_key") or []
@@ -207,7 +271,8 @@ class OpenLibrary:
                 "cover_url": _cover_id_url(d.get("cover_i")),
                 "genre": pick_genre(d.get("subject")),
             })
-        return out
+        total = data.get("numFound")
+        return {"total": total if isinstance(total, int) else len(out), "results": out}
 
     async def work(self, work_key: str) -> dict | None:
         """Metadata for a work when no ISBN is known (e.g. from a reading log)."""

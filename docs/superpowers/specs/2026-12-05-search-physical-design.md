@@ -19,7 +19,7 @@ On Add: **the app picks a physical edition (chosen)**, one tap, though it may no
 **Picking the edition on Add.** The server reads the work's editions, drops the non-physical ones, and takes the best of the rest, in this order:
 
 1. has an ISBN
-2. English, then language not stated, then other languages
+2. English, then language not stated, then other languages; within each, an ISBN from an English-language group (978-0, 978-1, 979-8) first, because Open Library tags some foreign editions as English
 3. labelled as a print format, ahead of unlabelled
 4. has a cover, then the newest
 

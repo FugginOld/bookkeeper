@@ -7,34 +7,69 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, users
 from .openlibrary import SHELVES, ISBNError, OpenLibrary, normalize_isbn
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
+COOKIE = "bk_session"
+PUBLIC_API = ("/api/health", "/api/login")
+SIGN_IN = "Sign in to see your library."
+NO_ACCOUNTS = ("No accounts yet. On the server, run: "
+               "docker exec -it bookkeeper python -m app.users add <name>")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not hasattr(app.state, "conn"):
-        app.state.conn = db.connect()
-        db.init(app.state.conn)
+    if not hasattr(app.state, "users"):
+        app.state.users = users.connect()
+        app.state.libraries = {}
+        app.state.throttle = users.Throttle()
     if not hasattr(app.state, "ol"):
         app.state.ol = OpenLibrary()
     yield
     await app.state.ol.close()
+    for c in (app.state.users, *app.state.libraries.values()):
+        c.close()
 
 
 app = FastAPI(title="Book Keeper", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    path = request.scope["path"]  # what the router matches; request.url is built from the Host header
+    if not path.startswith("/api/"):
+        return await call_next(request)
+    user = None
+    if path not in PUBLIC_API:
+        user = users.session_user(request.app.state.users, request.cookies.get(COOKIE))
+    if user or path in PUBLIC_API:
+        request.state.user = user
+        response = await call_next(request)
+    else:
+        detail = SIGN_IN if users.count(request.app.state.users) else NO_ACCOUNTS
+        response = JSONResponse(status_code=401, content={"detail": detail})
+    response.headers["Cache-Control"] = "no-store"  # a proxy must never replay one account's data to another
+    return response
+
+
 def conn(request: Request):
-    return request.app.state.conn
+    """The signed-in account's library. The only place a library file is chosen."""
+    name = request.state.user["library"]
+    libraries = request.app.state.libraries
+    if name not in libraries:
+        c = db.connect(users.library_path(name))
+        db.init(c)
+        if libraries.setdefault(name, c) is not c:
+            c.close()
+    return libraries[name]
 
 
 def ol(request: Request) -> OpenLibrary:
@@ -47,6 +82,11 @@ async def ol_down(_request, exc):
 
 
 # ---------- models ----------
+
+class LoginIn(BaseModel):
+    name: str = Field(max_length=64)
+    password: str = Field(max_length=1024)
+
 
 class AddISBN(BaseModel):
     isbn: str
@@ -113,6 +153,36 @@ def _existing(c, isbn13=None, edition_key=None, work_key=None, title=None, autho
     if not bid and title:
         bid = db.find_by_title_author(c, title, author)
     return (bid, db.owned_library_id(c, bid)) if bid else (None, None)
+
+
+# ---------- sign-in ----------
+
+@app.post("/api/login")
+def login(request: Request, response: Response, body: LoginIn):
+    accounts = request.app.state.users
+    if not users.count(accounts):
+        raise HTTPException(401, NO_ACCOUNTS)
+    if not request.app.state.throttle.allow(body.name):
+        raise HTTPException(429, "Too many tries. Wait five minutes.")
+    user_id = users.verify(accounts, body.name, body.password)
+    if user_id is None:
+        raise HTTPException(401, "Wrong name or password")
+    request.app.state.throttle.reset(body.name)
+    response.set_cookie(COOKIE, users.create_session(accounts, user_id), max_age=users.SESSION_SECONDS,
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
+    return {"name": body.name.strip()}
+
+
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    users.delete_session(request.app.state.users, request.cookies[COOKIE])
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    return {"name": request.state.user["name"]}
 
 
 # ---------- library ----------

@@ -3,7 +3,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db
+from app import db, users
 from app.main import app
 from app.openlibrary import ISBNError, OpenLibrary, normalize_isbn, pick_genre
 
@@ -55,15 +55,25 @@ def handler(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404, json={"error": "notfound"})
 
 
+def sign_in(c, name):
+    r = c.post("/api/login", json={"name": name, "password": f"password-{name}"})
+    assert r.status_code == 200
+    return c
+
+
 @pytest.fixture
-def client():
-    app.state.conn = db.connect(":memory:")
-    db.init(app.state.conn)
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "bookkeeper.db"))
+    old = db.connect()  # a library from before accounts existed
+    db.init(old)
+    old.close()
     app.state.ol = OpenLibrary(httpx.AsyncClient(base_url="https://openlibrary.org",
                                                  transport=httpx.MockTransport(handler)))
     with TestClient(app) as c:
-        yield c
-    del app.state.conn, app.state.ol
+        for name in ("joe", "sam"):
+            users.add_user(app.state.users, name, f"password-{name}")
+        yield sign_in(c, "joe")
+    del app.state.users, app.state.libraries, app.state.throttle, app.state.ol
 
 
 def test_isbn_normalize():
@@ -175,3 +185,84 @@ def test_reading_log_skips_hand_added_duplicate(client):
     client.post("/api/add/manual", json={"title": "Dune", "author": "Frank Herbert"})
     s = client.post("/api/import/reading-log", json={"username": "joe", "shelves": ["already-read"]}).json()
     assert s["added"] == 1 and s["skipped"] == 1  # Dune matched by title+author; The Martian added
+
+
+def test_libraries_are_separate(client):
+    sam = sign_in(TestClient(app), "sam")
+    mine = client.post("/api/add/isbn", json={"isbn": MARTIAN}).json()["id"]
+    client.patch(f"/api/books/{mine}", json={"genre": "Secret", "page_count": 111, "notes": "private"})
+
+    assert sam.get("/api/books").json() == []
+    assert sam.get("/api/stats").json()["total"] == 0
+    assert sam.get("/api/genres").json() == []
+    assert "The Martian" not in sam.get("/api/export.csv").text
+    assert sam.get(f"/api/lookup/{MARTIAN}").json()["owned_id"] is None
+    assert sam.get("/api/search", params={"q": "martian"}).json()[0]["owned_id"] is None
+    assert sam.get(f"/api/books/{mine}").status_code == 404
+    assert sam.patch(f"/api/books/{mine}", json={"notes": "x"}).status_code == 404
+    assert sam.post(f"/api/books/{mine}/bookmarks", json={"page": 5}).status_code == 404
+    assert sam.delete(f"/api/books/{mine}").status_code == 404
+
+    theirs = sam.post("/api/add/isbn", json={"isbn": MARTIAN}).json()
+    assert theirs["duplicate"] is False
+    sam.delete(f"/api/books/{theirs['id']}")
+    b = client.get(f"/api/books/{mine}").json()
+    assert (b["notes"], b["genre"], b["page_count"], b["bookmark"]) == ("private", "Secret", 111, None)
+
+
+def test_first_account_keeps_existing_library(client, tmp_path):
+    client.post("/api/add/manual", json={"title": "Dune"})
+    old = db.connect(str(tmp_path / "bookkeeper.db"))
+    assert old.execute("SELECT title FROM books").fetchone()[0] == "Dune"
+    old.close()
+
+
+def test_every_api_route_needs_a_session(client):
+    anon = TestClient(app)
+    checked = 0
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/api/") or path in ("/api/health", "/api/login"):
+            continue
+        url = path.replace("{lib_id}", "1").replace("{isbn}", MARTIAN)
+        for method in route.methods:
+            r = anon.request(method, url)
+            assert r.status_code == 401, (method, path)
+            assert r.headers["cache-control"] == "no-store"
+            checked += 1
+    assert checked >= 15
+    assert anon.get("/api/health").status_code == 200
+    assert anon.get("/").status_code == 200
+
+
+def test_login_logout(client):
+    anon = TestClient(app)
+    bad = anon.post("/api/login", json={"name": "joe", "password": "wrong"})
+    assert bad.status_code == 401 and bad.json()["detail"] == "Wrong name or password"
+    r = anon.post("/api/login", json={"name": "joe", "password": "password-joe"})
+    cookie = r.headers["set-cookie"].lower()
+    assert all(s in cookie for s in ("bk_session=", "httponly", "samesite=lax", "max-age=7776000"))
+    assert "secure" not in cookie
+    https = TestClient(app, base_url="https://testserver")
+    r = https.post("/api/login", json={"name": "joe", "password": "password-joe"})
+    assert "secure" in r.headers["set-cookie"].lower()
+    assert client.get("/api/me").json() == {"name": "joe"}
+    assert client.get("/api/books").headers["cache-control"] == "no-store"
+    token = client.cookies["bk_session"]
+    assert client.post("/api/logout").status_code == 200
+    replay = TestClient(app, cookies={"bk_session": token})
+    assert replay.get("/api/books").status_code == 401
+
+
+def test_login_is_limited(client):
+    anon = TestClient(app)
+    for _ in range(5):
+        assert anon.post("/api/login", json={"name": "sam", "password": "nope"}).status_code == 401
+    assert anon.post("/api/login", json={"name": "sam", "password": "password-sam"}).status_code == 429
+
+
+def test_no_accounts_message(client):
+    app.state.users.execute("DELETE FROM users")
+    app.state.users.commit()
+    r = client.get("/api/books")
+    assert r.status_code == 401 and "python -m app.users add" in r.json()["detail"]

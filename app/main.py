@@ -3,6 +3,7 @@ import asyncio
 import csv
 import io
 import mimetypes
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -60,15 +61,20 @@ async def require_sign_in(request: Request, call_next):
     return response
 
 
+_open_library = threading.Lock()
+
+
 def conn(request: Request):
     """The signed-in account's library. The only place a library file is chosen."""
     name = request.state.user["library"]
     libraries = request.app.state.libraries
     if name not in libraries:
-        c = db.connect(users.library_path(name))
-        db.init(c)
-        if libraries.setdefault(name, c) is not c:
-            c.close()
+        # a page sends several requests at once; opening one new file from two threads fails "database is locked"
+        with _open_library:
+            if name not in libraries:
+                c = db.connect(users.library_path(name))
+                db.init(c)
+                libraries[name] = c  # only once the schema exists
     return libraries[name]
 
 

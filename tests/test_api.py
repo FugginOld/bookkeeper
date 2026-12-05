@@ -1,10 +1,14 @@
 """End-to-end API tests with Open Library mocked (no network needed)."""
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app import db, users
-from app.main import app
+from app.main import app, conn
 from app.openlibrary import ISBNError, OpenLibrary, normalize_isbn, pick_genre
 
 MARTIAN = "9780553418026"
@@ -266,3 +270,18 @@ def test_no_accounts_message(client):
     app.state.users.commit()
     r = client.get("/api/books")
     assert r.status_code == 401 and "python -m app.users add" in r.json()["detail"]
+
+
+def test_new_library_is_opened_once_when_requests_race(client, monkeypatch):
+    real_init, opened = db.init, []
+
+    def slow_init(c):
+        opened.append(c)
+        time.sleep(0.05)  # hold the window open so every thread arrives during the first open
+        real_init(c)
+
+    monkeypatch.setattr(db, "init", slow_init)
+    request = SimpleNamespace(app=app, state=SimpleNamespace(user={"library": "library-99.db"}))
+    with ThreadPoolExecutor(5) as pool:
+        got = list(pool.map(lambda _: conn(request), range(5)))
+    assert len(opened) == 1 and all(c is got[0] for c in got)

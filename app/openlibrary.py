@@ -191,6 +191,21 @@ def _authors(doc: dict) -> list[dict]:
     return [{"name": n, "key": keys[i] if i < len(keys) else None} for i, n in enumerate(doc.get("author_name") or [])]
 
 
+def clean_description(raw) -> str | None:
+    """Open Library descriptions carry Markdown links and source notes; return the readable text."""
+    if isinstance(raw, dict):
+        raw = raw.get("value")
+    text = str(raw or "").replace("\r\n", "\n")
+    text = re.split(r"(?m)^\s*-{5,}", text)[0]  # below the rule: "also contained in" and the like
+    text = re.sub(r"\(\[source\](\[[^\]]*\]|\([^)]*\))\)", "", text)
+    text = re.sub(r"(?m)^\s*\[[^\]]+\]:\s*\S+.*$", "", text)
+    text = re.sub(r"\[([^\]]+)\](\([^)]*\)|\[[^\]]*\])", r"\1", text)
+    text = re.sub(r"</?[a-zA-Z][^>\n]*>", " ", text).replace("**", "")
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+$", "", text, flags=re.M)
+    return re.sub(r"\n{3,}", "\n\n", text).strip() or None
+
+
 def pick_genre(subjects) -> str | None:
     subs = [str(s).lower() for s in (subjects or [])][:60]
     for genre, keys in GENRE_RULES:
@@ -383,6 +398,10 @@ class OpenLibrary:
             "authors": authors,
             "genre": pick_genre(w.get("subjects")),
         }
+
+    async def about(self, work_key: str) -> str | None:
+        w = await self._get(f"/works/{work_key}.json")
+        return clean_description((w or {}).get("description"))
 
     async def work_genre(self, work_key: str) -> str | None:
         w = await self._get(f"/works/{work_key}.json")

@@ -379,6 +379,15 @@ async def search(request: Request, q: str, page: int = Query(1, ge=1)):
     return found
 
 
+# ---------- about a book ----------
+
+@app.get("/api/work/{work_key}/about")
+async def about_work(request: Request, work_key: str):
+    if not re.fullmatch(r"OL\d+W", work_key):  # it goes into an Open Library address
+        raise HTTPException(404, "No such work")
+    return {"description": await ol(request).about(work_key)}
+
+
 # ---------- series ----------
 
 @app.get("/api/series/for/{work_key}")

@@ -391,3 +391,11 @@ def test_series_owns_a_hand_added_book_with_no_author(client, monkeypatch):
     client.post("/api/add/manual", json={"title": "Children of Dune", "author": "Someone Else"})
     got = client.get("/api/series/OL5L").json()
     assert [b["owned_id"] for b in got["books"]] == [bare, None]
+
+
+def test_about_a_work(client, monkeypatch):
+    assert client.get("/api/work/OL17091839W/about").json() == {"description": None}
+    monkeypatch.setitem(WORK, "description", {"value": "Stranded on [Mars](https://x.test)."})
+    assert client.get("/api/work/OL17091839W/about").json() == {"description": "Stranded on Mars."}
+    for bad in ("OL1L", "OL1W%20OR%20*", "nope"):
+        assert client.get(f"/api/work/{bad}/about").status_code == 404, bad

@@ -21,10 +21,9 @@ STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 COOKIE = "bk_session"
-PUBLIC_API = ("/api/health", "/api/login")
+PUBLIC_API = ("/api/health", "/api/login", "/api/setup")
 SIGN_IN = "Sign in to see your library."
-NO_ACCOUNTS = ("No accounts yet. On the server, run: "
-               "docker exec -it bookkeeper python -m app.users add <name>")
+NO_ACCOUNTS = "No accounts yet."
 
 
 @asynccontextmanager
@@ -58,8 +57,9 @@ async def require_sign_in(request: Request, call_next):
         request.state.user = user
         response = await call_next(request)
     else:
-        detail = SIGN_IN if users.count(request.app.state.users) else NO_ACCOUNTS
-        response = JSONResponse(status_code=401, content={"detail": detail})
+        content = ({"detail": SIGN_IN} if users.count(request.app.state.users)
+                   else {"detail": NO_ACCOUNTS, "setup": True})  # setup: the page offers to create one
+        response = JSONResponse(status_code=401, content=content)
     response.headers["Cache-Control"] = "no-store"  # a proxy must never replay one account's data to another
     return response
 
@@ -177,9 +177,26 @@ def login(request: Request, response: Response, body: LoginIn):
     if user_id is None:
         raise HTTPException(401, "Wrong name or password")
     request.app.state.throttle.reset(body.name)
-    response.set_cookie(COOKIE, users.create_session(accounts, user_id), max_age=users.SESSION_SECONDS,
-                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
-    return {"name": body.name.strip()}
+    return _signed_in(request, response, user_id, body.name)
+
+
+def _signed_in(request: Request, response: Response, user_id: int, name: str):
+    response.set_cookie(COOKIE, users.create_session(request.app.state.users, user_id),
+                        max_age=users.SESSION_SECONDS, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+    return {"name": name.strip()}
+
+
+@app.post("/api/setup")
+def setup(request: Request, response: Response, body: LoginIn):
+    """The first account, from the web page. Open to anyone until that account exists."""
+    try:
+        user_id = users.add_first_user(request.app.state.users, body.name, body.password)
+    except PermissionError:
+        raise HTTPException(409, "There is already an account. Reload to sign in.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _signed_in(request, response, user_id, body.name)
 
 
 @app.post("/api/logout")

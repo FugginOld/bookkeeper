@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from app import db, users
@@ -41,6 +44,32 @@ def test_sessions(conn, monkeypatch):
     assert users.session_user(conn, token) is None
     with pytest.raises(KeyError):
         users.set_password(conn, "nobody", "password-a")
+
+
+def test_first_user_only_once_even_when_racing(conn, monkeypatch):
+    real_hash = users._hash
+
+    def slow_hash(password):
+        time.sleep(0.05)  # hold the window between "no accounts yet" and the insert open
+        return real_hash(password)
+
+    monkeypatch.setattr(users, "_hash", slow_hash)
+    barrier = threading.Barrier(8)
+    made = []
+
+    def go(i):
+        barrier.wait()
+        try:
+            made.append(users.add_first_user(conn, f"user{i}", "password-a"))
+        except PermissionError:
+            pass
+
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(made) == 1 and users.count(conn) == 1
 
 
 def test_throttle():

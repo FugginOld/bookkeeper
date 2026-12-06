@@ -76,6 +76,17 @@ def add_user(conn, name: str, password: str) -> int:
     return uid
 
 
+_first = threading.Lock()
+
+
+def add_first_user(conn, name: str, password: str) -> int:
+    """For the setup screen: only while there are no accounts."""
+    with _first:
+        if count(conn):
+            raise PermissionError
+        return add_user(conn, name, password)
+
+
 def set_password(conn, name: str, password: str) -> None:
     row = conn.execute("SELECT id FROM users WHERE name = ?", (name.strip(),)).fetchone()
     if not row:

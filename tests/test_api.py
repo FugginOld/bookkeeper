@@ -228,7 +228,7 @@ def test_every_api_route_needs_a_session(client):
     checked = 0
     for route in app.routes:
         path = getattr(route, "path", "")
-        if not path.startswith("/api/") or path in ("/api/health", "/api/login"):
+        if not path.startswith("/api/") or path in ("/api/health", "/api/login", "/api/setup"):
             continue
         url = path.replace("{lib_id}", "1").replace("{isbn}", MARTIAN)
         for method in route.methods:
@@ -267,11 +267,39 @@ def test_login_is_limited(client):
     assert anon.post("/api/login", json={"name": "sam", "password": "password-sam"}).status_code == 429
 
 
-def test_no_accounts_message(client):
+def no_accounts():
     app.state.users.execute("DELETE FROM users")
     app.state.users.commit()
-    r = client.get("/api/books")
-    assert r.status_code == 401 and "python -m app.users add" in r.json()["detail"]
+    return TestClient(app, base_url="https://testserver")
+
+
+def test_setup_creates_the_first_account(client):
+    assert "setup" not in TestClient(app).get("/api/me").json()
+    anon = no_accounts()
+    assert anon.get("/api/me").json() == {"detail": "No accounts yet.", "setup": True}
+    for name, password in (("  ", "password-a"), ("pat", "short")):
+        assert anon.post("/api/setup", json={"name": name, "password": password}).status_code == 400
+    assert users.count(app.state.users) == 0
+    r = anon.post("/api/setup", json={"name": " pat ", "password": "password-a"})
+    assert r.json() == {"name": "pat"} and "secure" in r.headers["set-cookie"].lower()
+    assert r.headers["cache-control"] == "no-store"
+    assert anon.get("/api/me").json() == {"name": "pat"}
+    # the first account takes over the library from before accounts existed
+    assert app.state.users.execute("SELECT library FROM users").fetchone()[0] == "bookkeeper.db"
+
+
+def test_setup_refused_once_an_account_exists(client):
+    r = TestClient(app).post("/api/setup", json={"name": "eve", "password": "password-eve"})
+    assert r.status_code == 409 and r.json()["detail"] == "There is already an account. Reload to sign in."
+    assert "set-cookie" not in r.headers and users.count(app.state.users) == 2
+
+
+def test_setup_refuses_non_json(client):
+    anon = no_accounts()
+    # another website can send these without a preflight; a browser omits the type for an untyped Blob
+    for headers in ({}, {"content-type": "text/plain"}):
+        r = anon.post("/api/setup", content='{"name":"eve","password":"password-eve"}', headers=headers)
+        assert r.status_code == 422 and users.count(app.state.users) == 0
 
 
 def test_new_library_is_opened_once_when_requests_race(client, monkeypatch):

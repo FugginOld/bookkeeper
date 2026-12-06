@@ -396,7 +396,11 @@ async def get_series(request: Request, key: str):
     c = conn(request)
     for b in found["books"]:
         author = b["authors"][0]["name"] if b["authors"] else None
-        b["owned_id"] = _existing(c, None, None, b["ol_work_key"], b["title"], author)[1]
+        owned = _existing(c, None, None, b["ol_work_key"], b["title"], author)[1]
+        if not owned:
+            bid = db.find_authorless_by_title(c, b["title"])
+            owned = db.owned_library_id(c, bid) if bid else None
+        b["owned_id"] = owned
     return found
 
 

@@ -379,3 +379,15 @@ def test_series_keys_are_checked(client, monkeypatch):
     assert asked == []
     assert client.get("/api/series/OL5L").status_code == 404
     assert client.get("/api/series/for/OL1W").json() == {"series": []}
+
+
+def test_series_owns_a_hand_added_book_with_no_author(client, monkeypatch):
+    async def series(key):
+        book = lambda k, t: {"ol_work_key": k, "title": t, "authors": [{"name": "Frank Herbert", "key": None}], "position": "1"}
+        return {"name": "S", "books": [book("OL9W", "Dune Messiah"), book("OL8W", "Children of Dune")]}
+
+    monkeypatch.setattr(app.state.ol, "series", series)
+    bare = client.post("/api/add/manual", json={"title": "Dune Messiah"}).json()["id"]
+    client.post("/api/add/manual", json={"title": "Children of Dune", "author": "Someone Else"})
+    got = client.get("/api/series/OL5L").json()
+    assert [b["owned_id"] for b in got["books"]] == [bare, None]

@@ -176,6 +176,13 @@ def find_by_title_author(conn, title, author):
     return None
 
 
+def find_authorless_by_title(conn, title):
+    """A book added by hand with no author can only be matched on its title."""
+    rows = conn.execute("""SELECT id, title FROM books b
+        WHERE NOT EXISTS (SELECT 1 FROM book_authors ba WHERE ba.book_id = b.id)""").fetchall()
+    return next((r["id"] for r in rows if title_key(r["title"]) == title_key(title)), None)
+
+
 def owned_library_id(conn, book_id):
     row = conn.execute("SELECT id FROM library WHERE book_id = ? ORDER BY id LIMIT 1", (book_id,)).fetchone()
     return row["id"] if row else None

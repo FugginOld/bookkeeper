@@ -30,7 +30,7 @@ A book in two series shows both lines.
 
 **Which books are listed.** Works Open Library places in the series. Entries numbered as a range or list ("1-7") are box sets and are left out. Entries with no number come last. Works with no print edition are left out, as in search.
 
-**Owned** uses the same match as search and import: the same Open Library work, or the same title and author.
+**Owned** uses the same match as search and import: the same Open Library work, or the same title and author. A book added by hand with no author matches on title alone.
 
 **Adding** runs one book at a time through the existing add-from-search path, so it picks a print edition and warns about duplicates the same way. Each row shows added or failed; one failure does not stop the rest. Leaving the screen stops the books not yet added.
 

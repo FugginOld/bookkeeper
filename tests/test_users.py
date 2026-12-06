@@ -72,6 +72,22 @@ def test_first_user_only_once_even_when_racing(conn, monkeypatch):
     assert len(made) == 1 and users.count(conn) == 1
 
 
+def test_first_user_refused_when_the_console_adds_one_meanwhile(conn, monkeypatch):
+    real_hash = users._hash
+
+    def hash_while_console_adds(password):
+        if password == "password-web":  # the console is a separate process: no shared lock, its own connection
+            other = users.connect()
+            users.add_user(other, "console", "password-console")
+            other.close()
+        return real_hash(password)
+
+    monkeypatch.setattr(users, "_hash", hash_while_console_adds)
+    with pytest.raises(users.SetupClosed):
+        users.add_first_user(conn, "web", "password-web")
+    assert [r["name"] for r in conn.execute("SELECT name FROM users")] == ["console"]
+
+
 def test_throttle():
     t = [0.0]
     th = users.Throttle(clock=lambda: t[0])

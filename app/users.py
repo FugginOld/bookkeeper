@@ -59,7 +59,7 @@ def count(conn) -> int:
     return conn.execute("SELECT count(*) FROM users").fetchone()[0]
 
 
-def add_user(conn, name: str, password: str) -> int:
+def add_user(conn, name: str, password: str, first_only: bool = False) -> int:
     name = name.strip()
     if not 1 <= len(name) <= 64:
         raise ValueError("The name needs 1 to 64 characters.")
@@ -68,6 +68,9 @@ def add_user(conn, name: str, password: str) -> int:
         with conn:
             uid = conn.execute("INSERT INTO users (name, password, library) VALUES (?, ?, '')",
                                (name, stored)).lastrowid
+            # the insert holds the write lock, so this also catches the console command in its own process
+            if first_only and count(conn) != 1:
+                raise SetupClosed(ALREADY_SET_UP)
             # the first account takes over the library that existed before accounts did
             library = os.path.basename(db.DB_PATH) if count(conn) == 1 else f"library-{uid}.db"
             conn.execute("UPDATE users SET library = ? WHERE id = ?", (library, uid))
@@ -107,7 +110,7 @@ def add_first_user(conn, name: str, password: str) -> int:
             raise SetupClosed(ALREADY_SET_UP)
         if library_has_books():
             raise SetupClosed(USE_CONSOLE)
-        return add_user(conn, name, password)
+        return add_user(conn, name, password, first_only=True)
 
 
 def set_password(conn, name: str, password: str) -> None:

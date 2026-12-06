@@ -71,7 +71,7 @@ docker compose up -d
 Or with `docker run`:
 
 ```bash
-mkdir -p /srv/bookkeeper && sudo chown 99:100 /srv/bookkeeper
+sudo mkdir -p /srv/bookkeeper && sudo chown 99:100 /srv/bookkeeper
 docker run -d --name bookkeeper --restart unless-stopped --user 99:100 \
   -p 8090:8080 -v /srv/bookkeeper:/data ghcr.io/fugginold/bookkeeper:latest
 ```
@@ -90,8 +90,9 @@ docker run -d --name bookkeeper --restart unless-stopped --user 99:100 \
 `library-<n>.db` (each later account's) and `users.db` (accounts). Stop the
 container first for a clean copy. CSV export covers only the signed-in library.
 
-If `users.db` is lost, recreate the accounts on the server with the `add` command.
-The first one created gets the first library.
+If `users.db` is lost, recreate the accounts on the server with the `add` command,
+**in their original order**: the first gets `bookkeeper.db`, the second
+`library-2.db`, and so on. Another order gives one person another's library.
 
 **Update** on Unraid from the Docker tab (check for updates, then apply). With
 Compose, run `docker compose pull && docker compose up -d`.

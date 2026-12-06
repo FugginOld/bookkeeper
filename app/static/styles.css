@@ -30,6 +30,23 @@ h1, h2, h3 { margin: 0; }
 .series { align-self: flex-start; display: inline-flex; align-items: center; min-height: 32px; font-size: 13px; font-weight: 600; }
 .series-no { width: 26px; flex-shrink: 0; text-align: right; font-weight: 600; color: var(--muted); }
 .series-row input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--accent); }
+.pick { display: flex; align-items: center; justify-content: center; min-width: 48px; min-height: 68px; cursor: pointer; }
+.cover.xl { width: 200px; height: 300px; font-size: 72px; border-radius: 6px 12px 12px 6px; }
+.about-open { border: 0; background: none; padding: 0; text-align: left; color: inherit; min-width: 0; }
+.about-open.text { display: flex; flex-direction: column; gap: 3px; }
+.about-open .b-title { white-space: normal; }
+.book-head { padding: 10px 20px 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.centered { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+.centered .series, .centered .badge { align-self: center; }
+.summary { margin: 0; white-space: pre-line; text-align: left; line-height: 1.55; overflow-wrap: anywhere; }
+.summary.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+.about-panel { width: 100%; max-width: 720px; height: 100%; max-height: 100%; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--ink); overflow-y: auto; }
+.about-panel::backdrop { background: rgba(0,0,0,.5); }
+.about-bar { position: sticky; top: 0; z-index: 1; padding: 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.about-body { padding: 20px 20px calc(32px + env(safe-area-inset-bottom)); }
+.about-body h1 { margin: 0; font: 700 24px/1.15 var(--display); }
+.about-action, .about-text { align-self: stretch; }
+html:has(.about-panel) { overflow: hidden; }
 .series-actions { position: sticky; bottom: calc(72px + env(safe-area-inset-bottom)); padding: 8px 0; background: var(--bg); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }

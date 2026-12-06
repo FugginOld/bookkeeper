@@ -45,7 +45,8 @@ async function api(path, opts = {}) {
 let toastTimer;
 function toast(msg) {
   let t = $('.toast');
-  if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); }
+  ($('.about-panel') || document.body).appendChild(t);
   t.textContent = msg;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), 3200);
@@ -63,6 +64,7 @@ function clearPersonal() {
 
 function signIn(message) {
   $('.nav').hidden = true;
+  closeAbout();
   if ($('#signin')) return;
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; } // stops the camera
   renderSeq++;
@@ -114,6 +116,95 @@ function coverHTML(b, lg) {
   for (const c of b.title || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const img = b.cover_url ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy" onerror="this.remove()">` : '';
   return `<div class="cover${lg ? ' lg' : ''}" aria-hidden="true" style="background:${COVER_COLORS[h % COVER_COLORS.length]}">${esc(t.charAt(0).toUpperCase())}${img}</div>`;
+}
+
+/* ---------------- About a book ---------------- */
+
+function bigCover(b) {
+  const large = b.cover_url && b.cover_url.replace(/-M\.jpg$/, '-L.jpg');
+  return coverHTML({ ...b, cover_url: large }).replace('class="cover"', 'class="cover xl"');
+}
+
+// undefined: still loading, '': Open Library has none, null: the lookup failed
+const summary = (workKey) => api(`/work/${workKey}/about`).then((r) => r.description || '', () => null);
+
+function showSummary(el, text) {
+  if (!el || !el.isConnected) return;
+  if (!text) {
+    el.innerHTML = `<p class="sub">${text === undefined ? 'Loading summary…' : text === null ? "Couldn't load the summary." : 'Open Library has no summary for this book.'}</p>`;
+    return;
+  }
+  el.innerHTML = `<p class="summary clamp">${esc(text)}</p><button type="button" class="btn ghost" data-more>Read more</button>`;
+  const p = el.firstElementChild, more = el.lastElementChild;
+  more.hidden = p.scrollHeight <= p.clientHeight + 1;
+  more.onclick = () => { p.classList.remove('clamp'); more.hidden = true; };
+}
+
+// one request per book however many places ask: the row, the panel and a series batch share it
+function addOnce(book, body) {
+  book.pending ||= api('/add/work', { method: 'POST', body }).then((a) => {
+    Object.assign(book, { owned_id: a.id, added: !a.duplicate });
+    return a;
+  }).finally(() => { book.pending = null; });
+  return book.pending;
+}
+
+function closeAbout() {
+  const panel = $('.about-panel');
+  if (!panel) return;
+  window.removeEventListener('popstate', panel.onPop);
+  panel.remove();
+}
+
+// A panel over the current screen, so search results and ticked boxes stay as they were.
+function openAbout(book, { add, series = [] }) {
+  if ($('.about-panel')) return;
+  const panel = document.createElement('dialog');
+  panel.className = 'about-panel';
+  const authors = (book.authors || []).map((a) => a.name).join(', ') || 'Unknown';
+  panel.innerHTML = `
+    <div class="about-bar"><button type="button" class="btn" data-close>${icon('back', 'sm')}Close</button></div>
+    <div class="about-body centered">${bigCover(book)}
+      <h1>${esc(book.title)}</h1>
+      <div class="sub">${esc(authors)}${book.first_publish_year ? ` · ${esc(book.first_publish_year)}` : ''}</div>
+      ${seriesLinks(series)}
+      <div class="about-action" data-action></div>
+      <div class="about-text" data-about></div></div>`;
+  const action = () => {
+    $('[data-action]', panel).innerHTML = book.owned_id
+      ? `<a class="btn block" href="#/book/${book.owned_id}">Open in library</a>`
+      : `<button type="button" class="btn primary block" data-add-here${book.pending ? ' disabled' : ''}>${book.pending ? '<span class="spin"></span>' : 'Add to library'}</button>`;
+  };
+  // closing goes through history, so the phone's Back button and the Close button do the same thing
+  let closing = false, then = null;
+  const close = (go) => {
+    if (closing) return;
+    closing = true;
+    then = go || null;
+    history.back();
+  };
+  panel.onPop = () => { closeAbout(); if (then) location.hash = then; };
+  panel.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  panel.addEventListener('close', () => { if (panel.isConnected) close(); });
+  panel.onclick = async (e) => {
+    if (e.target.closest('[data-close]')) return close();
+    const link = e.target.closest('a[href^="#/"]');
+    if (link) { e.preventDefault(); return close(link.getAttribute('href')); }
+    if (!e.target.closest('[data-add-here]')) return;
+    const added = add();
+    action();
+    try { await added; } catch (err) { toast(err.message); }
+    if (panel.isConnected) action();
+  };
+  document.body.appendChild(panel);
+  history.pushState({ about: true }, '');
+  window.addEventListener('popstate', panel.onPop);
+  panel.showModal();
+  action();
+  if (book.pending) book.pending.catch(() => {}).then(() => { if (panel.isConnected) action(); });
+  const text = $('[data-about]', panel);
+  showSummary(text);
+  summary(book.ol_work_key).then((t) => showSummary(text, t));
 }
 
 function loadScript(src) {
@@ -431,6 +522,7 @@ async function viewBook(id) {
   let b;
   let editing = false;
   let series = [];
+  let about;
   const seq = renderSeq;
   try { b = await api('/books/' + id); } catch (e) {
     app.innerHTML = `<div class="content"><p class="note warn">${esc(e.message)}</p><a class="btn" href="#/">Back to library</a></div>`;
@@ -472,9 +564,9 @@ async function viewBook(id) {
         <span class="row" style="gap:8px;font-weight:600">${logo(28)}Book</span>
         <button type="button" class="btn ghost danger" id="del" aria-label="Remove from library">${icon('trash')}</button>
       </div>
-      <div class="row" style="align-items:flex-start;gap:16px;padding:10px 20px 18px;background:var(--surface);border-bottom:1px solid var(--line)">
-        ${coverHTML(b, true)}
-        <div class="grow" style="display:flex;flex-direction:column;gap:4px">
+      <div class="book-head centered">
+        ${bigCover(b)}
+        <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
           <h1 style="font:700 24px/1.1 var(--display);letter-spacing:-0.01em">${esc(b.title)}</h1>
           ${b.subtitle ? `<div class="sub" style="margin:0">${esc(b.subtitle)}</div>` : ''}
           <div style="font-size:14px;color:var(--ink-2)">${esc(b.author)}</div>
@@ -485,6 +577,7 @@ async function viewBook(id) {
         </div>
       </div>
       <div class="content">
+        ${b.ol_work_key ? '<div class="card"><h2 style="font-size:15px">About this book</h2><div id="summary"></div></div>' : ''}
         ${statusSeg('status', b.status)}
         ${finished}${progress}
         <div class="card">
@@ -528,6 +621,7 @@ async function viewBook(id) {
     $('#genre').onchange = (e) => patch({ genre: e.target.value });
     $('#pages').onchange = (e) => { const n = parseInt(e.target.value, 10); if (n > 0) patch({ page_count: n }); };
     $('#notes').onchange = (e) => patch({ notes: e.target.value }, 'Notes saved');
+    showSummary($('#summary'), about);
   }
 
   async function patch(body, msg) {
@@ -542,6 +636,10 @@ async function viewBook(id) {
   }
   draw();
   if (b.ol_work_key) {
+    summary(b.ol_work_key).then((t) => {
+      about = t;
+      if (seq === renderSeq) showSummary($('#summary'), about);
+    });
     // no series line is better than an error: this is an extra on the page
     api('/series/for/' + b.ol_work_key).then((r) => {
       if (seq !== renderSeq) return;
@@ -680,12 +778,26 @@ async function viewImport() {
         const res = [];
         let page = 0;
         out.innerHTML = '<p class="empty"><span class="spin"></span></p>';
+        const action = (r, i) => r.owned_id
+          ? `<a class="st finished" href="#/book/${r.owned_id}" style="margin:0">${icon('check', 'sm')}${r.added ? 'Added' : 'In library'}</a>`
+          : `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}"${r.pending ? ' disabled' : ''}>${r.pending ? '<span class="spin"></span>' : 'Add'}</button>`;
         const row = (r, i) => `
-            <div class="book-row">${coverHTML(r)}<div class="grow" style="display:flex;flex-direction:column;gap:3px">
-              <div class="b-title" style="white-space:normal">${esc(r.title)}</div>
-              <div class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${r.first_publish_year}` : ''}</div>${seriesLinks(r.series)}</div>
-              ${r.owned_id ? `<a class="st finished" href="#/book/${r.owned_id}" style="margin:0">${icon('check', 'sm')}In library</a>` :
-                `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`;
+            <div class="book-row"><button type="button" class="about-open" data-open="${i}" aria-label="About ${esc(r.title)}">${coverHTML(r)}</button>
+              <div class="grow" style="display:flex;flex-direction:column;gap:3px">
+                <button type="button" class="about-open text" data-open="${i}"><span class="b-title">${esc(r.title)}</span>
+                  <span class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${esc(r.first_publish_year)}` : ''}</span></button>
+                ${seriesLinks(r.series)}</div>
+              <span data-act="${i}">${action(r, i)}</span></div>`;
+        const paint = (i) => {
+          const cell = $(`[data-act="${i}"]`, out);
+          if (run === search && cell) cell.innerHTML = action(res[i], i);
+        };
+        const addRow = (i) => {
+          const r = res[i];
+          const added = addOnce(r, { ol_work_key: r.ol_work_key, isbn13: typedIsbn, status });
+          paint(i);
+          return added.finally(() => paint(i));
+        };
         const load = async () => {
           const found = await api(`/search?q=${encodeURIComponent(q)}&page=${page + 1}`);
           if (run !== search) return;
@@ -707,14 +819,14 @@ async function viewImport() {
             more.disabled = false; more.textContent = 'Show more';
             return;
           }
+          const open = e.target.closest('[data-open]');
+          if (open) {
+            const i = +open.dataset.open;
+            openAbout(res[i], { add: () => addRow(i), series: res[i].series });
+            return;
+          }
           const btn = e.target.closest('[data-add]');
-          if (!btn) return;
-          const r = res[+btn.dataset.add];
-          btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
-          try {
-            const a = await api('/add/work', { method: 'POST', body: { ol_work_key: r.ol_work_key, isbn13: typedIsbn, status } });
-            btn.outerHTML = `<a class="st finished" href="#/book/${a.id}" style="margin:0">${icon('check', 'sm')}${a.duplicate ? 'In library' : 'Added'}</a>`;
-          } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Add'; }
+          if (btn) addRow(+btn.dataset.add).catch((err) => toast(err.message));
         };
         try { await load(); } catch (e) { if (run === search) out.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; }
       };
@@ -807,16 +919,19 @@ async function viewSeries(key) {
   if (seq !== renderSeq) return stop;
 
   const owned = () => s.books.filter((b) => b.owned_id).length;
-  const state = (b, i) => b.owned_id
-    ? `<a class="st finished" href="#/book/${b.owned_id}" style="margin:0">${icon('check', 'sm')}${b.added ? 'Added' : 'In library'}</a>`
-    : `${b.failed ? '<span class="st" style="color:var(--danger);margin:0">Failed</span>' : ''}<input type="checkbox" data-pick="${i}" aria-label="Select ${esc(b.title)}"${b.picked ? ' checked' : ''}>`;
+  const state = (b, i) => {
+    if (b.pending) return '<span class="spin"></span>';
+    if (b.owned_id) return `<a class="st finished" href="#/book/${b.owned_id}" style="margin:0">${icon('check', 'sm')}${b.added ? 'Added' : 'In library'}</a>`;
+    return `${b.failed ? '<span class="st" style="color:var(--danger);margin:0">Failed</span>' : ''}<label class="pick"><input type="checkbox" data-pick="${i}" aria-label="Select ${esc(b.title)}"${b.picked ? ' checked' : ''}></label>`;
+  };
   box.innerHTML = `
     <div><h1 class="title" style="font-size:24px">${esc(s.name)}</h1><p class="sub" id="have"></p></div>
     <div><div class="label" style="margin-bottom:6px">Add as</div>${statusSeg('ist', status)}</div>
     <div id="books" style="display:flex;flex-direction:column;gap:10px">${s.books.map((b, i) => `
-      <label class="book-row series-row"><span class="series-no">${esc(b.position ?? '–')}</span>${coverHTML(b)}
-        <span class="grow"><span class="b-title" style="display:block;white-space:normal">${esc(b.title)}</span><span class="b-meta">${esc(b.first_publish_year ?? '')}</span></span>
-        <span class="row" style="gap:8px" data-state="${i}">${state(b, i)}</span></label>`).join('')}</div>
+      <div class="book-row series-row"><span class="series-no">${esc(b.position ?? '–')}</span>
+        <button type="button" class="about-open" data-open="${i}" aria-label="About ${esc(b.title)}">${coverHTML(b)}</button>
+        <button type="button" class="about-open text grow" data-open="${i}"><span class="b-title">${esc(b.title)}</span><span class="b-meta">${esc(b.first_publish_year ?? '')}</span></button>
+        <span class="row" style="gap:8px" data-state="${i}">${state(b, i)}</span></div>`).join('')}</div>
     <div class="row series-actions"><button type="button" class="btn" id="all">Select all missing</button>
       <button type="button" class="btn primary grow" id="addSel"></button></div>`;
 
@@ -828,6 +943,18 @@ async function viewSeries(key) {
     $('#all', box).disabled = adding || owned() === s.books.length;
     $$('[data-pick], [data-ist]', box).forEach((el) => (el.disabled = adding));
   }
+  function paint(i) {
+    if (stopped) return;
+    $(`[data-state="${i}"]`, box).innerHTML = state(s.books[i], i);
+    refresh();
+  }
+  function addAt(i) {
+    const b = s.books[i];
+    const added = addOnce(b, { ol_work_key: b.ol_work_key, isbn13: null, status });
+    b.failed = false;
+    paint(i);
+    return added.then(() => { b.picked = false; }, (e) => { b.failed = true; throw e; }).finally(() => paint(i));
+  }
   async function addPicked() {
     adding = true;
     refresh();
@@ -835,19 +962,9 @@ async function viewSeries(key) {
     for (const [i, b] of s.books.entries()) {
       if (stopped) return;
       if (!b.picked || b.owned_id) continue;
-      const cell = $(`[data-state="${i}"]`, box);
-      cell.innerHTML = '<span class="spin"></span>';
-      try {
-        const r = await api('/add/work', { method: 'POST', body: { ol_work_key: b.ol_work_key, isbn13: null, status } });
-        Object.assign(b, { owned_id: r.id, added: !r.duplicate, picked: false, failed: false });
-      } catch (e) {
-        b.failed = true;
-        if (!stopped) toast(`${b.title}: ${e.message}`);
-      }
-      if (stopped) return;
-      cell.innerHTML = state(b, i);
-      refresh();
+      try { await addAt(i); } catch (e) { if (!stopped) toast(`${b.title}: ${e.message}`); }
     }
+    if (stopped) return;
     adding = false;
     refresh();
   }
@@ -857,7 +974,11 @@ async function viewSeries(key) {
   };
   box.onclick = (ev) => {
     const choice = ev.target.closest('[data-ist]');
-    if (choice) {
+    const open = ev.target.closest('[data-open]');
+    if (open) {
+      const i = +open.dataset.open, b = s.books[i];
+      openAbout(b, { add: () => addAt(i), series: [{ key, name: s.name, position: b.position }] });
+    } else if (choice) {
       status = choice.dataset.ist;
       prefs.set('importStatus', status);
       $$('[data-ist]', box).forEach((x) => x.setAttribute('aria-pressed', x === choice));
@@ -886,6 +1007,7 @@ let renderSeq = 0;
 
 async function render() {
   const seq = ++renderSeq;
+  closeAbout();
   $('.nav').hidden = false;
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; }
   const hash = location.hash || '#/';

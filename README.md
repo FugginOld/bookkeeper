@@ -108,6 +108,9 @@ page and in search results. It opens the series in reading order with what you o
 several books at once. Box sets are left out. Some books have no series on Open Library, and
 hand-added books show none.
 
+**About a book.** Your book pages show a large cover and Open Library's summary. In search results
+and series, tap a cover or title to read about a book before adding it. Not every book has a summary.
+
 **Reading-log imports** need your Open Library reading log set to public. Books on
 "Already Read" keep the date you logged them as their finished date.
 
@@ -123,6 +126,7 @@ All `/api/` routes except `/api/health` and `/api/login` need a sign-in.
 | GET / PATCH / DELETE | `/api/books/{id}` | Detail, update status/genre/rating/notes/pages, remove |
 | POST | `/api/books/{id}/bookmarks` | Save bookmark `{page, chapter, note}` |
 | GET | `/api/lookup/{isbn}` | Preview from Open Library |
+| GET | `/api/work/{work}/about` | A work's summary |
 | GET | `/api/series/for/{work}`, `/api/series/{key}` | A work's series; a series with what you own |
 | POST | `/api/add/isbn`, `/api/add/work`, `/api/add/manual` | Add |
 | GET | `/api/search?q=&page=` | Search Open Library, 20 books per page: `{total, results}` |

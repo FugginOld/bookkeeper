@@ -34,7 +34,7 @@ async function api(path, opts = {}) {
   let data = null;
   try { data = await r.json(); } catch (_) { /* empty */ }
   // never settles, so the view that asked cannot draw its error over the sign-in screen
-  if (r.status === 401 && path !== '/login') { signIn(data && data.detail); return new Promise(() => {}); }
+  if (r.status === 401 && path !== '/login') { signIn(data && data.detail, data && data.setup); return new Promise(() => {}); }
   if (!r.ok) {
     const d = data && data.detail;
     throw new Error(typeof d === 'string' ? d : Array.isArray(d) ? d.map((x) => x.msg).join('; ') : `Request failed (${r.status})`);
@@ -62,33 +62,39 @@ function clearPersonal() {
   try { ['lastSearch', 'olUser'].forEach((k) => localStorage.removeItem('bk.' + k)); } catch (_) { /* private mode */ }
 }
 
-function signIn(message) {
+// setup: there are no accounts yet, so the same form creates the first one
+function signIn(message, setup) {
   $('.nav').hidden = true;
   closeAbout();
   if ($('#signin')) return;
   if (cleanup) { try { cleanup(); } catch (_) { /* ignore */ } cleanup = null; } // stops the camera
   renderSeq++;
   app.innerHTML = `
-    <header class="top"><div class="row">${logo(64)}<div><h1 class="title">Book Keeper</h1><p class="sub">Sign in to your library</p></div></div></header>
+    <header class="top"><div class="row">${logo(64)}<div><h1 class="title">Book Keeper</h1><p class="sub">${setup ? 'Create your account' : 'Sign in to your library'}</p></div></div></header>
     <div class="content"><form class="card" id="signin">
       <label class="field">Name<input class="input" name="name" maxlength="64" autocomplete="username" autocapitalize="off" autocorrect="off" required></label>
-      <label class="field">Password<input class="input" name="password" type="password" maxlength="1024" autocomplete="current-password" required></label>
-      <p class="note" id="signinMsg" role="alert">${esc(message)}</p>
-      <button class="btn primary">Sign in</button>
+      <label class="field">Password<input class="input" name="password" type="password" maxlength="1024" autocomplete="${setup ? 'new-password' : 'current-password'}"${setup ? ' minlength="8"' : ''} required></label>
+      ${setup ? '<label class="field">Password again<input class="input" name="again" type="password" maxlength="1024" autocomplete="new-password" minlength="8" required></label>' : ''}
+      <p class="note" id="signinMsg" role="alert">${esc(setup ? 'This is the first account on this server. Add more from the server console; see the README.' : message)}</p>
+      <button class="btn primary">${setup ? 'Create account' : 'Sign in'}</button>
     </form></div>`;
   $('#signin').onsubmit = async (ev) => {
     ev.preventDefault();
-    const { name, password } = ev.target.elements;
+    const { name, password, again } = ev.target.elements;
     const button = $('#signin button');
+    const fail = (text) => {
+      $('#signinMsg').textContent = text;
+      $('#signinMsg').classList.add('warn');
+      button.disabled = false;
+    };
+    if (setup && again.value !== password.value) return fail("The passwords don't match.");
     button.disabled = true;
     try {
-      await api('/login', { method: 'POST', body: { name: name.value, password: password.value } });
+      await api(setup ? '/setup' : '/login', { method: 'POST', body: { name: name.value, password: password.value } });
       clearPersonal();
       location.reload(); // keeps the address (a bookmark card link) and drops everything held in memory
     } catch (e) {
-      $('#signinMsg').textContent = e.message;
-      $('#signinMsg').classList.add('warn');
-      button.disabled = false;
+      fail(e.message);
     }
   };
 }

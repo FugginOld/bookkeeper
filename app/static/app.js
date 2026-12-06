@@ -430,6 +430,8 @@ async function viewScan() {
 async function viewBook(id) {
   let b;
   let editing = false;
+  let series = [];
+  const seq = renderSeq;
   try { b = await api('/books/' + id); } catch (e) {
     app.innerHTML = `<div class="content"><p class="note warn">${esc(e.message)}</p><a class="btn" href="#/">Back to library</a></div>`;
     return;
@@ -479,6 +481,7 @@ async function viewBook(id) {
           <div style="font-size:12px;color:var(--muted)">${meta}</div>
           ${b.isbn13 ? `<div style="font-size:12px;color:var(--muted)">ISBN ${esc(b.isbn13)}</div>` : ''}
           <span class="badge ${b.status}" style="margin-top:4px">${STATUS[b.status]}</span>
+          <div id="bookSeries" style="display:flex;flex-direction:column">${seriesLinks(series)}</div>
         </div>
       </div>
       <div class="content">
@@ -538,6 +541,15 @@ async function viewBook(id) {
     if (r) { const n = +r.dataset.rate; patch({ rating: b.rating === n ? 0 : n }); }
   }
   draw();
+  if (b.ol_work_key) {
+    // no series line is better than an error: this is an extra on the page
+    api('/series/for/' + b.ol_work_key).then((r) => {
+      if (seq !== renderSeq) return;
+      series = r.series;
+      const el = $('#bookSeries');
+      if (el) el.innerHTML = seriesLinks(series);
+    }).catch(() => {});
+  }
   return () => app.removeEventListener('click', onClick);
 }
 
@@ -671,7 +683,7 @@ async function viewImport() {
         const row = (r, i) => `
             <div class="book-row">${coverHTML(r)}<div class="grow" style="display:flex;flex-direction:column;gap:3px">
               <div class="b-title" style="white-space:normal">${esc(r.title)}</div>
-              <div class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${r.first_publish_year}` : ''}</div></div>
+              <div class="b-meta">${esc(r.authors.map((a) => a.name).join(', ') || 'Unknown')}${r.first_publish_year ? ` · ${r.first_publish_year}` : ''}</div>${seriesLinks(r.series)}</div>
               ${r.owned_id ? `<a class="st finished" href="#/book/${r.owned_id}" style="margin:0">${icon('check', 'sm')}In library</a>` :
                 `<button type="button" class="btn" style="color:var(--accent);border-color:var(--accent)" data-add="${i}" aria-label="Add ${esc(r.title)}">Add</button>`}</div>`;
         const load = async () => {
@@ -770,6 +782,95 @@ async function viewImport() {
   return () => app.removeEventListener('click', onClick);
 }
 
+/* ---------------- Series ---------------- */
+
+const seriesLinks = (list) => (list || []).map((s) =>
+  `<a class="series" href="#/series/${esc(s.key)}">${esc(s.name)}${s.position ? ` · Book ${esc(s.position)}` : ''}</a>`).join('');
+
+async function viewSeries(key) {
+  const seq = renderSeq;
+  let stopped = false, adding = false;
+  let status = prefs.get('importStatus', 'to_read');
+  const stop = () => { stopped = true; };
+  app.innerHTML = `
+    <div class="row between" style="background:var(--surface);padding:8px">
+      <button type="button" class="btn ghost" id="back" aria-label="Back">${icon('back')}</button>
+      <span class="row" style="gap:8px;font-weight:600">${logo(28)}Series</span><span style="width:54px"></span></div>
+    <div class="content" id="series"><p class="empty"><span class="spin"></span></p></div>`;
+  $('#back').onclick = () => history.back();
+  const box = $('#series');
+  let s;
+  try { s = await api('/series/' + key); } catch (e) {
+    if (seq === renderSeq) box.innerHTML = `<p class="note warn">${esc(e.message)}</p>`;
+    return stop;
+  }
+  if (seq !== renderSeq) return stop;
+
+  const owned = () => s.books.filter((b) => b.owned_id).length;
+  const state = (b, i) => b.owned_id
+    ? `<a class="st finished" href="#/book/${b.owned_id}" style="margin:0">${icon('check', 'sm')}${b.added ? 'Added' : 'In library'}</a>`
+    : `${b.failed ? '<span class="st" style="color:var(--danger);margin:0">Failed</span>' : ''}<input type="checkbox" data-pick="${i}" aria-label="Select ${esc(b.title)}"${b.picked ? ' checked' : ''}>`;
+  box.innerHTML = `
+    <div><h1 class="title" style="font-size:24px">${esc(s.name)}</h1><p class="sub" id="have"></p></div>
+    <div><div class="label" style="margin-bottom:6px">Add as</div>${statusSeg('ist', status)}</div>
+    <div id="books" style="display:flex;flex-direction:column;gap:10px">${s.books.map((b, i) => `
+      <label class="book-row series-row"><span class="series-no">${esc(b.position ?? '–')}</span>${coverHTML(b)}
+        <span class="grow"><span class="b-title" style="display:block;white-space:normal">${esc(b.title)}</span><span class="b-meta">${esc(b.first_publish_year ?? '')}</span></span>
+        <span class="row" style="gap:8px" data-state="${i}">${state(b, i)}</span></label>`).join('')}</div>
+    <div class="row series-actions"><button type="button" class="btn" id="all">Select all missing</button>
+      <button type="button" class="btn primary grow" id="addSel"></button></div>`;
+
+  function refresh() {
+    const picked = s.books.filter((b) => b.picked && !b.owned_id).length;
+    $('#have', box).textContent = `You have ${owned()} of ${s.books.length}`;
+    $('#addSel', box).textContent = `Add ${picked} selected`;
+    $('#addSel', box).disabled = adding || !picked;
+    $('#all', box).disabled = adding || owned() === s.books.length;
+    $$('[data-pick], [data-ist]', box).forEach((el) => (el.disabled = adding));
+  }
+  async function addPicked() {
+    adding = true;
+    refresh();
+    // one at a time: kinder to Open Library, and leaving the screen stops the rest
+    for (const [i, b] of s.books.entries()) {
+      if (stopped) return;
+      if (!b.picked || b.owned_id) continue;
+      const cell = $(`[data-state="${i}"]`, box);
+      cell.innerHTML = '<span class="spin"></span>';
+      try {
+        const r = await api('/add/work', { method: 'POST', body: { ol_work_key: b.ol_work_key, isbn13: null, status } });
+        Object.assign(b, { owned_id: r.id, added: !r.duplicate, picked: false, failed: false });
+      } catch (e) {
+        b.failed = true;
+        if (!stopped) toast(`${b.title}: ${e.message}`);
+      }
+      if (stopped) return;
+      cell.innerHTML = state(b, i);
+      refresh();
+    }
+    adding = false;
+    refresh();
+  }
+  box.onchange = (ev) => {
+    const pick = ev.target.dataset.pick;
+    if (pick !== undefined) { s.books[+pick].picked = ev.target.checked; refresh(); }
+  };
+  box.onclick = (ev) => {
+    const choice = ev.target.closest('[data-ist]');
+    if (choice) {
+      status = choice.dataset.ist;
+      prefs.set('importStatus', status);
+      $$('[data-ist]', box).forEach((x) => x.setAttribute('aria-pressed', x === choice));
+    } else if (ev.target.closest('#all')) {
+      s.books.forEach((b) => { if (!b.owned_id) b.picked = true; });
+      $$('[data-pick]', box).forEach((el) => (el.checked = true));
+      refresh();
+    } else if (ev.target.closest('#addSel')) addPicked();
+  };
+  refresh();
+  return stop;
+}
+
 /* ---------------- Router ---------------- */
 
 const ROUTES = [
@@ -778,6 +879,7 @@ const ROUTES = [
   [/^#\/import$/, viewImport, 'import'],
   [/^#\/book\/(\d+)$/, viewBook, 'library'],
   [/^#\/bookmark\/(\d+)$/, viewBookmark, 'library'],
+  [/^#\/series\/(OL\d+L)$/, viewSeries, 'library'],
 ];
 let cleanup = null;
 let renderSeq = 0;

@@ -27,6 +27,10 @@ button { cursor: pointer; }
 h1, h2, h3 { margin: 0; }
 [hidden] { display: none !important; }
 .logo { display: block; flex-shrink: 0; }
+.series { align-self: flex-start; display: inline-flex; align-items: center; min-height: 32px; font-size: 13px; font-weight: 600; }
+.series-no { width: 26px; flex-shrink: 0; text-align: right; font-weight: 600; color: var(--muted); }
+.series-row input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--accent); }
+.series-actions { position: sticky; bottom: calc(72px + env(safe-area-inset-bottom)); padding: 8px 0; background: var(--bg); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 svg.i.sm { width: 16px; height: 16px; }

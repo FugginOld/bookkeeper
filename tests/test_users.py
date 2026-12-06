@@ -61,7 +61,7 @@ def test_first_user_only_once_even_when_racing(conn, monkeypatch):
         barrier.wait()
         try:
             made.append(users.add_first_user(conn, f"user{i}", "password-a"))
-        except PermissionError:
+        except users.SetupClosed:
             pass
 
     threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]

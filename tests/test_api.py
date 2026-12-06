@@ -288,6 +288,20 @@ def test_setup_creates_the_first_account(client):
     assert app.state.users.execute("SELECT library FROM users").fetchone()[0] == "bookkeeper.db"
 
 
+def test_setup_stays_closed_when_the_library_already_has_books(client):
+    # users.db lost, or an upgrade from before accounts: a stranger must not be handed these books
+    assert client.post("/api/add/manual", json={"title": "Kept"}).status_code == 200
+    anon = no_accounts()
+    closed = "This library already has books. Create the account from the server console; see the README."
+    assert anon.get("/api/me").json() == {"detail": closed}  # no "setup", so the page does not offer it
+    assert anon.post("/api/login", json={"name": "eve", "password": "password-eve"}).json() == {"detail": closed}
+    r = anon.post("/api/setup", json={"name": "eve", "password": "password-eve"})
+    assert r.status_code == 409 and r.json()["detail"] == closed
+    assert "set-cookie" not in r.headers and users.count(app.state.users) == 0
+    users.add_user(app.state.users, "pat", "password-a")  # the console command still can
+    assert app.state.users.execute("SELECT library FROM users").fetchone()[0] == "bookkeeper.db"
+
+
 def test_setup_refused_once_an_account_exists(client):
     r = TestClient(app).post("/api/setup", json={"name": "eve", "password": "password-eve"})
     assert r.status_code == 409 and r.json()["detail"] == "There is already an account. Reload to sign in."

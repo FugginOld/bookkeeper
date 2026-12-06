@@ -43,6 +43,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Book Keeper", lifespan=lifespan)
 
 
+def _signed_out(accounts) -> dict:
+    if users.count(accounts):
+        return {"detail": SIGN_IN}
+    if users.library_has_books():
+        return {"detail": users.USE_CONSOLE}
+    return {"detail": NO_ACCOUNTS, "setup": True}  # setup: the page offers to create one
+
+
 @app.middleware("http")
 async def require_sign_in(request: Request, call_next):
     path = request.scope["path"]  # what the router matches; request.url is built from the Host header
@@ -57,9 +65,7 @@ async def require_sign_in(request: Request, call_next):
         request.state.user = user
         response = await call_next(request)
     else:
-        content = ({"detail": SIGN_IN} if users.count(request.app.state.users)
-                   else {"detail": NO_ACCOUNTS, "setup": True})  # setup: the page offers to create one
-        response = JSONResponse(status_code=401, content=content)
+        response = JSONResponse(status_code=401, content=_signed_out(request.app.state.users))
     response.headers["Cache-Control"] = "no-store"  # a proxy must never replay one account's data to another
     return response
 
@@ -170,7 +176,7 @@ def _existing(c, isbn13=None, edition_key=None, work_key=None, title=None, autho
 def login(request: Request, response: Response, body: LoginIn):
     accounts = request.app.state.users
     if not users.count(accounts):
-        raise HTTPException(401, NO_ACCOUNTS)
+        raise HTTPException(401, _signed_out(accounts)["detail"])
     if not request.app.state.throttle.allow(body.name):
         raise HTTPException(429, "Too many tries. Wait five minutes.")
     user_id = users.verify(accounts, body.name, body.password)
@@ -189,11 +195,11 @@ def _signed_in(request: Request, response: Response, user_id: int, name: str):
 
 @app.post("/api/setup")
 def setup(request: Request, response: Response, body: LoginIn):
-    """The first account, from the web page. Open to anyone until that account exists."""
+    """The first account, from the web page. Open to anyone until it exists, unless there are books."""
     try:
         user_id = users.add_first_user(request.app.state.users, body.name, body.password)
-    except PermissionError:
-        raise HTTPException(409, "There is already an account. Reload to sign in.")
+    except users.SetupClosed as e:
+        raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
     return _signed_in(request, response, user_id, body.name)

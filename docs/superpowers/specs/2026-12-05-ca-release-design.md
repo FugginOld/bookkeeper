@@ -31,8 +31,9 @@ using it without a command line.
 - The setup route accepts only JSON requests, so another website cannot submit
   it through a visitor's browser.
 - Further accounts and password resets stay on the console command.
-- As today, the first account takes over a library that predates accounts. The
-  same applies if `users.db` is ever deleted: back it up with the libraries.
+- As today, the first account takes over a library that predates accounts. If
+  there are no accounts but that library already has books (an old install, or a
+  lost `users.db`), the web page refuses and says to use the console command.
 
 ## Image
 

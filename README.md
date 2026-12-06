@@ -27,6 +27,9 @@ least 8 characters.
 **Do this right after installing, before you make Book Keeper reachable from the
 internet.** Until an account exists, whoever opens the page can create it.
 
+The web page never offers this when the library already has books. Create that
+account on the server instead, with the `add` command below.
+
 ## More accounts and passwords
 
 Further accounts are made on the server, not on the web page. On Unraid, open the
@@ -87,14 +90,15 @@ docker run -d --name bookkeeper --restart unless-stopped --user 99:100 \
 `library-<n>.db` (each later account's) and `users.db` (accounts). Stop the
 container first for a clean copy. CSV export covers only the signed-in library.
 
-If `users.db` is lost, the setup screen returns, and the account created there
-gets the first library.
+If `users.db` is lost, recreate the accounts on the server with the `add` command.
+The first one created gets the first library.
 
 **Update** on Unraid from the Docker tab (check for updates, then apply). With
 Compose, run `docker compose pull && docker compose up -d`.
 
-If you used a version without accounts, back up `bookkeeper.db` first. The first
-account created takes over that library; later accounts start empty.
+If you used a version without accounts, back up `bookkeeper.db` first, then create
+your own account on the server. The first account takes over that library; later
+accounts start empty.
 
 ## Using it
 
@@ -173,7 +177,7 @@ All `/api/` routes except `/api/health`, `/api/login` and `/api/setup` need a si
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/setup` | Create the first account `{name, password}`; refused once one exists |
+| POST | `/api/setup` | Create the first account `{name, password}`; refused once one exists or if the library has books |
 | POST | `/api/login`, `/api/logout` | Sign in `{name, password}`, sign out |
 | GET | `/api/me` | Who is signed in |
 | GET | `/api/books?status=&sort=title\|author\|genre\|added\|finished&dir=&q=` | List |

@@ -78,12 +78,35 @@ def add_user(conn, name: str, password: str) -> int:
 
 _first = threading.Lock()
 
+ALREADY_SET_UP = "There is already an account. Reload to sign in."
+USE_CONSOLE = "This library already has books. Create the account from the server console; see the README."
+
+
+class SetupClosed(Exception):
+    """The web page may not create the first account; the message says why."""
+
+
+def library_has_books() -> bool:
+    """Whether the library the first account would take over already holds anything."""
+    path = library_path(os.path.basename(db.DB_PATH))
+    if not os.path.exists(path):
+        return False
+    conn = db.connect(path)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'library'").fetchone():
+            return False
+        return conn.execute("SELECT 1 FROM library LIMIT 1").fetchone() is not None
+    finally:
+        conn.close()
+
 
 def add_first_user(conn, name: str, password: str) -> int:
-    """For the setup screen: only while there are no accounts."""
+    """For the setup screen: only while there are no accounts and no books to hand over."""
     with _first:
         if count(conn):
-            raise PermissionError
+            raise SetupClosed(ALREADY_SET_UP)
+        if library_has_books():
+            raise SetupClosed(USE_CONSOLE)
         return add_user(conn, name, password)
 
 

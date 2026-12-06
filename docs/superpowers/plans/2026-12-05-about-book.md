@@ -14,7 +14,7 @@
 
 - Branch `dev`; push only when asked; LF line endings.
 - The summary is shown as escaped plain text. Saved cover addresses are not changed.
-- Tests: `C:/Users/Joe/AppData/Local/Temp/claude/s/816805504279/scratchpad/venv/Scripts/python -m pytest -q -p no:cacheprovider` (baseline 42 passed).
+- Tests: `<venv>/Scripts/python -m pytest -q -p no:cacheprovider` (baseline 42 passed).
 
 ## Review Focus
 

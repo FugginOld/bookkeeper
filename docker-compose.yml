@@ -1,12 +1,11 @@
 services:
   bookkeeper:
-    build: .
-    image: bookkeeper:latest
+    image: ghcr.io/fugginold/bookkeeper:latest
     container_name: bookkeeper
     restart: unless-stopped
     user: "99:100"            # Unraid nobody:users; change or remove on other hosts
     ports:
-      - "8080:8080"
+      - "8090:8080"
     environment:
       TZ: America/New_York
       # Optional: Open Library asks API users to identify themselves.

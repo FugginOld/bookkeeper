@@ -15,7 +15,7 @@
 - Branch `dev`; push only when asked; LF line endings.
 - An edition with no format label counts as physical.
 - 20 works per page. Scan, ISBN list, reading-log and manual add are unchanged.
-- Tests: `C:/Users/Joe/AppData/Local/Temp/claude/s/816805504279/scratchpad/venv/Scripts/python -m pytest -q -p no:cacheprovider` (baseline 23 passed).
+- Tests: `<venv>/Scripts/python -m pytest -q -p no:cacheprovider` (baseline 23 passed).
 
 ## Review Focus
 

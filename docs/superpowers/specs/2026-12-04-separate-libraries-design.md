@@ -2,7 +2,7 @@
 
 ## Intent
 
-Two people (Joe and a family member) use one Book Keeper. Each has their own library, and neither can see or change the other's through the app.
+Two people (two household members) use one Book Keeper. Each has their own library, and neither can see or change the other's through the app.
 
 **Non-goals:** shared or combined views, roles or an admin screen, self-service sign-up, password change or reset in the browser, removing accounts, protection from whoever administers the server.
 

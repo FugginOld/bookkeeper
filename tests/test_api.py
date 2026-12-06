@@ -52,9 +52,9 @@ def handler(request: httpx.Request) -> httpx.Response:
             "author_key": ["OL7234434A"], "first_publish_year": 2011, "isbn": ["0553418025", MARTIAN],
             "cover_i": 12065533, "subject": ["Science fiction"]}]},
     }
-    if p == "/people/joe/books/already-read.json":
+    if p == "/people/alex/books/already-read.json":
         return httpx.Response(200, json=LOG if page == "1" else {"page": 2, "reading_log_entries": []})
-    if p.startswith("/people/joe/books/"):
+    if p.startswith("/people/alex/books/"):
         return httpx.Response(200, json={"page": 1, "numFound": 0, "reading_log_entries": []})
     if p in routes:
         return httpx.Response(200, json=routes[p])
@@ -76,9 +76,9 @@ def client(tmp_path, monkeypatch):
     app.state.ol = OpenLibrary(httpx.AsyncClient(base_url="https://openlibrary.org",
                                                  transport=httpx.MockTransport(handler)))
     with TestClient(app) as c:
-        for name in ("joe", "sam"):
+        for name in ("alex", "sam"):
             users.add_user(app.state.users, name, f"password-{name}")
-        yield sign_in(c, "joe")
+        yield sign_in(c, "alex")
     del app.state.users, app.state.libraries, app.state.throttle, app.state.ol
 
 
@@ -160,13 +160,13 @@ def test_search_and_add_work(client):
 
 def test_reading_log_import(client):
     client.post("/api/add/isbn", json={"isbn": MARTIAN})  # already owned -> skipped
-    s = client.post("/api/import/reading-log", json={"username": "joe"}).json()
+    s = client.post("/api/import/reading-log", json={"username": "alex"}).json()
     assert s["added"] == 1 and s["skipped"] == 1
     dune = [b for b in client.get("/api/books").json() if b["title"] == "Dune"][0]
     assert dune["status"] == "finished" and dune["finished_on"] == "2026-10-12"
     assert dune["genre"] == "Science fiction" and dune["author"] == "Frank Herbert"
     # running it again adds nothing
-    assert client.post("/api/import/reading-log", json={"username": "joe"}).json()["added"] == 0
+    assert client.post("/api/import/reading-log", json={"username": "alex"}).json()["added"] == 0
     assert client.post("/api/import/reading-log", json={"username": "nobody"}).status_code == 404
 
 
@@ -189,7 +189,7 @@ def test_front_end_served(client):
 
 def test_reading_log_skips_hand_added_duplicate(client):
     client.post("/api/add/manual", json={"title": "Dune", "author": "Frank Herbert"})
-    s = client.post("/api/import/reading-log", json={"username": "joe", "shelves": ["already-read"]}).json()
+    s = client.post("/api/import/reading-log", json={"username": "alex", "shelves": ["already-read"]}).json()
     assert s["added"] == 1 and s["skipped"] == 1  # Dune matched by title+author; The Martian added
 
 
@@ -243,16 +243,16 @@ def test_every_api_route_needs_a_session(client):
 
 def test_login_logout(client):
     anon = TestClient(app)
-    bad = anon.post("/api/login", json={"name": "joe", "password": "wrong"})
+    bad = anon.post("/api/login", json={"name": "alex", "password": "wrong"})
     assert bad.status_code == 401 and bad.json()["detail"] == "Wrong name or password"
-    r = anon.post("/api/login", json={"name": "joe", "password": "password-joe"})
+    r = anon.post("/api/login", json={"name": "alex", "password": "password-alex"})
     cookie = r.headers["set-cookie"].lower()
     assert all(s in cookie for s in ("bk_session=", "httponly", "samesite=lax", "max-age=7776000"))
     assert "secure" not in cookie
     https = TestClient(app, base_url="https://testserver")
-    r = https.post("/api/login", json={"name": "joe", "password": "password-joe"})
+    r = https.post("/api/login", json={"name": "alex", "password": "password-alex"})
     assert "secure" in r.headers["set-cookie"].lower()
-    assert client.get("/api/me").json() == {"name": "joe"}
+    assert client.get("/api/me").json() == {"name": "alex"}
     assert client.get("/api/books").headers["cache-control"] == "no-store"
     token = client.cookies["bk_session"]
     assert client.post("/api/logout").status_code == 200

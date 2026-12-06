@@ -1,5 +1,6 @@
 """Open Library client: ISBN lookup, search, and public reading-log import."""
 import asyncio
+import html
 import os
 import re
 import unicodedata
@@ -195,14 +196,16 @@ def clean_description(raw) -> str | None:
     """Open Library descriptions carry Markdown links and source notes; return the readable text."""
     if isinstance(raw, dict):
         raw = raw.get("value")
-    text = str(raw or "").replace("\r\n", "\n")
-    text = re.split(r"(?m)^\s*-{5,}", text)[0]  # below the rule: "also contained in" and the like
-    text = re.sub(r"\(\[source\](\[[^\]]*\]|\([^)]*\))\)", "", text)
-    text = re.sub(r"(?m)^\s*\[[^\]]+\]:\s*\S+.*$", "", text)
-    text = re.sub(r"\[([^\]]+)\](\([^)]*\)|\[[^\]]*\])", r"\1", text)
-    text = re.sub(r"</?[a-zA-Z][^>\n]*>", " ", text).replace("**", "")
+    # anyone can edit a description: cap it, and keep every pattern from running across lines
+    text = str(raw or "")[:20000].replace("\r\n", "\n")
+    text = re.split(r"(?m)^[ \t]*-{5,}", text)[0]  # below the rule: "also contained in" and the like
+    link = r"\((?:[^()\s]|\([^()\s]{0,200}\)){0,500}\)"  # an address, which may hold one pair of parentheses
+    text = re.sub(r"\(\[source\](?:\[[^\]\n]{0,100}\]|" + link + r")\)", "", text)
+    text = re.sub(r"(?m)^[ \t]*\[\d{1,4}\]:[ \t]*https?://\S+[ \t]*$", "", text)
+    text = re.sub(r"\[([^\[\]\n]{1,300})\](?:" + link + r"|\[[^\[\]\n]{0,100}\])", r"\1", text)
+    text = html.unescape(re.sub(r"</?[a-zA-Z][^<>\n]{0,200}>", " ", text)).replace("**", "")
     text = re.sub(r"[ \t]{2,}", " ", text)
-    text = re.sub(r"[ \t]+$", "", text, flags=re.M)
+    text = re.sub(r"(?<![ \t])[ \t]+$", "", text, flags=re.M)
     return re.sub(r"\n{3,}", "\n\n", text).strip() or None
 
 

@@ -344,3 +344,38 @@ def test_add_from_search_rejects_an_isbn_that_resolves_to_an_ebook(client, monke
     r = client.post("/api/add/work", json={"ol_work_key": "OL17091839W"}).json()
     b = client.get(f"/api/books/{r['id']}").json()
     assert (b["title"], b["isbn13"], b["format"]) == ("The Martian", None, None)
+
+
+def test_series_marks_what_you_own(client, monkeypatch):
+    async def series(key):
+        book = lambda k, t, a: {"ol_work_key": k, "title": t, "authors": [{"name": a, "key": None}], "position": "1"}
+        return {"name": "S", "books": [book("OL17091839W", "Renamed", "X"), book("OL9W", "Dune", "Frank Herbert"),
+                                       book("OL8W", "Dune Messiah", "Frank Herbert")]}
+
+    monkeypatch.setattr(app.state.ol, "series", series)
+    martian = client.post("/api/add/isbn", json={"isbn": MARTIAN}).json()["id"]
+    dune = client.post("/api/add/manual", json={"title": "Dune", "author": "Frank Herbert"}).json()["id"]
+    got = client.get("/api/series/OL5L").json()
+    assert [b["owned_id"] for b in got["books"]] == [martian, dune, None]
+    sam = sign_in(TestClient(app), "sam")
+    assert [b["owned_id"] for b in sam.get("/api/series/OL5L").json()["books"]] == [None, None, None]
+
+
+def test_series_keys_are_checked(client, monkeypatch):
+    asked = []
+
+    async def nothing(key):
+        asked.append(key)
+        return None
+
+    async def none_for(key):
+        asked.append(key)
+        return []
+
+    monkeypatch.setattr(app.state.ol, "series", nothing)
+    monkeypatch.setattr(app.state.ol, "series_for", none_for)
+    for path in ("/api/series/OL5L%20OR%20*", "/api/series/OL5W", "/api/series/for/OL5L", "/api/series/for/OL1W%20OR%20*"):
+        assert client.get(path).status_code == 404, path
+    assert asked == []
+    assert client.get("/api/series/OL5L").status_code == 404
+    assert client.get("/api/series/for/OL1W").json() == {"series": []}

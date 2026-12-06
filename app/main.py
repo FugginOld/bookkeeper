@@ -3,6 +3,7 @@ import asyncio
 import csv
 import io
 import mimetypes
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -375,6 +376,27 @@ async def search(request: Request, q: str, page: int = Query(1, ge=1)):
     for r in found["results"]:
         _, owned = _existing(c, r["isbn13"], None, r["ol_work_key"])
         r["owned_id"] = owned
+    return found
+
+
+# ---------- series ----------
+
+@app.get("/api/series/for/{work_key}")
+async def get_series_for(request: Request, work_key: str):
+    if not re.fullmatch(r"OL\d+W", work_key):  # it goes into an Open Library query
+        raise HTTPException(404, "No such work")
+    return {"series": await ol(request).series_for(work_key)}
+
+
+@app.get("/api/series/{key}")
+async def get_series(request: Request, key: str):
+    found = await ol(request).series(key) if re.fullmatch(r"OL\d+L", key) else None
+    if not found:
+        raise HTTPException(404, "Open Library has nothing for that series")
+    c = conn(request)
+    for b in found["books"]:
+        author = b["authors"][0]["name"] if b["authors"] else None
+        b["owned_id"] = _existing(c, None, None, b["ol_work_key"], b["title"], author)[1]
     return found
 
 

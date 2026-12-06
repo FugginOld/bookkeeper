@@ -175,6 +175,22 @@ def _is_secondary(doc: dict) -> bool:
                 or any(SECONDARY_AUTHOR.search(a) for a in doc.get("author_name") or []))
 
 
+SERIES_FIELDS = "series_key,series_name,series_position"
+
+
+def _series_of(doc: dict) -> list[dict]:
+    """A search doc's series; the three fields are parallel lists."""
+    keys, names = doc.get("series_key") or [], doc.get("series_name") or []
+    positions = doc.get("series_position") or []
+    return [{"key": k, "name": names[i], "position": str(positions[i]) if len(positions) == len(keys) else None}
+            for i, k in enumerate(keys) if i < len(names)]
+
+
+def _authors(doc: dict) -> list[dict]:
+    keys = doc.get("author_key") or []
+    return [{"name": n, "key": keys[i] if i < len(keys) else None} for i, n in enumerate(doc.get("author_name") or [])]
+
+
 def pick_genre(subjects) -> str | None:
     subs = [str(s).lower() for s in (subjects or [])][:60]
     for genre, keys in GENRE_RULES:
@@ -294,7 +310,7 @@ class OpenLibrary:
                 "q": search_query(q),
                 "page": page,
                 "limit": limit,
-                "fields": "key,title,author_name,author_key,first_publish_year,isbn,cover_i,cover_edition_key,subject,format",
+                "fields": "key,title,author_name,author_key,first_publish_year,isbn,cover_i,cover_edition_key,subject,format," + SERIES_FIELDS,
             },
         ) or {}
         docs = data.get("docs") or []
@@ -306,13 +322,12 @@ class OpenLibrary:
             if hide:
                 continue
             isbns = [i for i in (d.get("isbn") or []) if len(i) == 13 and i.startswith(("978", "979"))]
-            names = d.get("author_name") or []
-            keys = d.get("author_key") or []
             out.append({
                 "ol_work_key": _key(d.get("key")),
                 "ol_edition_key": d.get("cover_edition_key"),
                 "title": d.get("title") or "Untitled",
-                "authors": [{"name": n, "key": keys[i] if i < len(keys) else None} for i, n in enumerate(names)],
+                "authors": _authors(d),
+                "series": _series_of(d),
                 "first_publish_year": d.get("first_publish_year"),
                 "isbn13": isbns[0] if isbns else None,
                 "cover_url": _cover_id_url(d.get("cover_i")),
@@ -320,6 +335,36 @@ class OpenLibrary:
             })
         total = data.get("numFound")
         return {"total": total if isinstance(total, int) else len(out), "results": out}
+
+    async def series_for(self, work_key: str) -> list[dict]:
+        data = await self._get("/search.json", {"q": f"key:/works/{work_key}", "fields": SERIES_FIELDS}) or {}
+        return [s for d in (data.get("docs") or [])[:1] for s in _series_of(d)]
+
+    async def series(self, key: str) -> dict | None:
+        """The works of one series in reading order, or None if there is nothing to show."""
+        data = await self._get("/search.json", {
+            "q": f"series_key:{key}", "limit": 200,
+            "fields": "key,title,author_name,author_key,first_publish_year,cover_i,format," + SERIES_FIELDS}) or {}
+        name, listed = None, []
+        for d in data.get("docs") or []:
+            entry = next((s for s in _series_of(d) if s["key"] == key), None)
+            # a range or list of numbers ("1-7") is a box set
+            if not entry or (entry["position"] is not None and not re.fullmatch(r"\d+(\.\d+)?", entry["position"])):
+                continue
+            name = name or entry["name"]
+            listed.append((d, entry["position"]))
+        hidden = await asyncio.gather(*(self._no_physical_edition(d) for d, _ in listed))
+        books = [{
+            "ol_work_key": _key(d.get("key")),
+            "title": d.get("title") or "Untitled",
+            "position": position,
+            "first_publish_year": d.get("first_publish_year"),
+            "authors": _authors(d),
+            "cover_url": _cover_id_url(d.get("cover_i")),
+        } for (d, position), hide in zip(listed, hidden) if not hide]
+        books.sort(key=lambda b: (0, float(b["position"]), "") if b["position"] is not None
+                   else (1, b["first_publish_year"] or 9999, b["title"]))
+        return {"name": name, "books": books} if books else None
 
     async def work(self, work_key: str) -> dict | None:
         """Metadata for a work when no ISBN is known (e.g. from a reading log)."""
